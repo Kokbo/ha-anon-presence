@@ -36,6 +36,18 @@
       "automerge": true
     },
     {
+      "description": "zizmor: zizmor-action installs zizmor from hash-locked files in its own tree (support/locks), so the `version` input only works for versions the pinned action ships. Update the two together, in their own PR, after review",
+      "matchDepNames": [
+        "zizmorcore/zizmor-action",
+        "ghcr.io/zizmorcore/zizmor"
+      ],
+      "groupName": "zizmor",
+      "automerge": false,
+      "prBodyNotes": [
+        "Before merging: check that `support/locks/zizmor-<version>.txt` exists in zizmor-action at the version in this PR. Without it, the zizmor job fails."
+      ]
+    },
+    {
       "description": "Python versions in workflows follow the versions Home Assistant supports, not the newest release: change them by hand",
       "matchManagers": [
         "github-actions"
