@@ -1,0 +1,156 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Telt telefoonachtige Bluetooth-apparaten per ruimte met de Bluetooth-proxy's die je al hebt. Apparaten blijven anoniem: hun adressen staan alleen in het geheugen en worden nergens getoond. Controleer na de installatie of elke proxy een ruimte heeft, en stel de drempels in via de opties."
+      }
+    },
+    "abort": {
+      "no_scanners": "Geen Bluetooth-scanners gevonden. Stel eerst een Bluetooth-adapter of een ESPHome Bluetooth-proxy in.",
+      "single_instance_allowed": "Al geconfigureerd. Slechts één configuratie mogelijk."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opties voor Anonymous BLE Presence",
+        "menu_options": {
+          "settings": "Drempels",
+          "scanners": "Ruimte en RSSI-correctie per proxy",
+          "known_devices": "Bekende apparaten (IRK's)"
+        }
+      },
+      "settings": {
+        "title": "Drempels",
+        "data": {
+          "min_rssi": "Minimale RSSI",
+          "switch_db": "Wisselmarge",
+          "switch_cycles": "Wisselrondes",
+          "stationary_hours": "Stilstaand na"
+        },
+        "data_description": {
+          "min_rssi": "Een proxy telt een apparaat alleen als hij het minstens zo sterk hoort (na zijn correctie).",
+          "switch_db": "Een apparaat gaat pas naar een andere proxy als die het zoveel sterker hoort.",
+          "switch_cycles": "…gedurende zoveel rondes achter elkaar (één ronde per 2 s).",
+          "stationary_hours": "Een apparaat dat zo lang in één ruimte blijft met een stabiel signaal, geldt als achtergelaten en telt niet mee."
+        }
+      },
+      "scanners": {
+        "title": "Proxy's",
+        "data": {
+          "scanner": "Proxy"
+        }
+      },
+      "scanner": {
+        "title": "Proxy-instellingen",
+        "description": "Proxy: {scanner}\nRuimte van het apparaat: {detected_area}",
+        "data": {
+          "area": "Andere ruimte",
+          "offset": "RSSI-correctie"
+        },
+        "data_description": {
+          "area": "Laat leeg om de ruimte van het apparaat van de proxy te gebruiken.",
+          "offset": "Wordt opgeteld bij elke RSSI die deze proxy meldt. Gebruik de actie kalibreren om een waarde te vinden."
+        }
+      },
+      "known_devices": {
+        "title": "Bekende apparaten",
+        "description": "Bekende apparaten worden herkend aan hun identity resolving key (IRK): de sleutels van je Private BLE Device-items ({pbd_count} gevonden), en de sleutels die je hier invult. Eén sleutel per regel: 32 hexadecimale tekens, of base64 eindigend op '='.",
+        "data": {
+          "irks": "Extra identity resolving keys",
+          "use_private_ble_device": "De sleutels van Private BLE Device gebruiken",
+          "known_devices_mode": "Bekende apparaten worden"
+        },
+        "data_description": {
+          "use_private_ble_device": "Worden gelezen telkens als deze integratie start; de sleutels worden niet gekopieerd.",
+          "known_devices_mode": "Geteld als huisgenoot: niet meegeteld in de ruimte- en bezoekerstelling, wel getoond in het kenmerk huisgenoten, en ze maken een ruimte nog steeds bezet. Volledig genegeerd: nergens meegeteld."
+        }
+      }
+    },
+    "error": {
+      "invalid_irk": "{invalid_count} regel(s) zijn geen geldige sleutel."
+    },
+    "abort": {
+      "no_scanners": "Geen Bluetooth-scanners gevonden."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "area_devices": {
+        "name": "{area} BLE-apparaten",
+        "state_attributes": {
+          "apple": {
+            "name": "Apple"
+          },
+          "samsung": {
+            "name": "Samsung"
+          },
+          "android": {
+            "name": "Android"
+          },
+          "household": {
+            "name": "Huisgenoten"
+          },
+          "stationary": {
+            "name": "Stilstaand"
+          }
+        }
+      },
+      "total": {
+        "name": "Totaal"
+      },
+      "visitors": {
+        "name": "Bezoekers"
+      },
+      "unassigned": {
+        "name": "Zonder ruimte"
+      },
+      "scanner_heard": {
+        "name": "{scanner} gehoord"
+      }
+    },
+    "binary_sensor": {
+      "area_occupied": {
+        "name": "{area} BLE bezet"
+      }
+    }
+  },
+  "exceptions": {
+    "no_scanner_in_area": {
+      "message": "Er is geen Bluetooth-proxy aan ruimte {area} gekoppeld."
+    },
+    "not_loaded": {
+      "message": "Anonymous BLE Presence is niet geladen."
+    }
+  },
+  "issues": {
+    "scanners_without_area": {
+      "title": "Bluetooth-proxy's zonder ruimte",
+      "description": "Deze Bluetooth-proxy's hebben geen ruimte, dus apparaten die het dichtst bij hen zijn tellen als zonder ruimte:\n\n{scanners}\n\nGeef het apparaat van de proxy een ruimte, of stel een andere ruimte in bij de opties van Anonymous BLE Presence."
+    }
+  },
+  "services": {
+    "calibrate": {
+      "name": "Kalibreren",
+      "description": "Sta met je telefoon in een ruimte. Na de opgegeven duur krijg je per proxy de mediane RSSI van het sterkste bewegende apparaat in die ruimte, om de RSSI-correcties in te stellen.",
+      "fields": {
+        "area": {
+          "name": "Ruimte",
+          "description": "De ruimte waar je staat. Er moet minstens één proxy in zitten."
+        },
+        "duration": {
+          "name": "Duur",
+          "description": "Hoe lang er metingen verzameld worden."
+        }
+      }
+    }
+  },
+  "selector": {
+    "known_devices_mode": {
+      "options": {
+        "household": "Geteld als huisgenoot",
+        "ignore": "Volledig genegeerd"
+      }
+    }
+  }
+}

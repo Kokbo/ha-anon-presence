@@ -1,0 +1,26 @@
+{
+  "entity": {
+    "sensor": {
+      "area_devices": {
+        "default": "mdi:cellphone-wireless"
+      },
+      "scanner_heard": {
+        "default": "mdi:bluetooth-audio"
+      },
+      "total": {
+        "default": "mdi:account-multiple"
+      },
+      "unassigned": {
+        "default": "mdi:map-marker-question"
+      },
+      "visitors": {
+        "default": "mdi:account-group"
+      }
+    }
+  },
+  "services": {
+    "calibrate": {
+      "service": "mdi:tune-vertical"
+    }
+  }
+}

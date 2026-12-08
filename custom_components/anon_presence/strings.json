@@ -1,0 +1,156 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Counts phone-like Bluetooth devices per room using the Bluetooth proxies you already have. Devices stay anonymous: their addresses are kept in memory only and never shown. After setup, check each proxy has an area, and tune the thresholds in the options."
+      }
+    },
+    "abort": {
+      "no_scanners": "No Bluetooth scanners found. Set up a Bluetooth adapter or an ESPHome Bluetooth proxy first.",
+      "single_instance_allowed": "Already configured. Only a single configuration possible."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Anonymous BLE Presence options",
+        "menu_options": {
+          "settings": "Thresholds",
+          "scanners": "Proxy area and RSSI offset",
+          "known_devices": "Known devices (IRKs)"
+        }
+      },
+      "settings": {
+        "title": "Thresholds",
+        "data": {
+          "min_rssi": "Minimum RSSI",
+          "switch_db": "Switch margin",
+          "switch_cycles": "Switch polls",
+          "stationary_hours": "Stationary after"
+        },
+        "data_description": {
+          "min_rssi": "A proxy only counts a device it hears at least this strongly (after its offset).",
+          "switch_db": "A device moves to another proxy only when that proxy hears it this much stronger.",
+          "switch_cycles": "…for this many polls in a row (one poll every 2 s).",
+          "stationary_hours": "A device that stays this long in one area with a steady signal is treated as left lying around and not counted."
+        }
+      },
+      "scanners": {
+        "title": "Proxies",
+        "data": {
+          "scanner": "Proxy"
+        }
+      },
+      "scanner": {
+        "title": "Proxy settings",
+        "description": "Proxy: {scanner}\nArea of its device: {detected_area}",
+        "data": {
+          "area": "Area override",
+          "offset": "RSSI offset"
+        },
+        "data_description": {
+          "area": "Leave empty to use the area of the proxy's device.",
+          "offset": "Added to every RSSI this proxy reports. Use the calibrate action to find a value."
+        }
+      },
+      "known_devices": {
+        "title": "Known devices",
+        "description": "Known devices are recognised by their identity resolving key (IRK): the keys of your Private BLE Device entries ({pbd_count} found), and any keys you enter here. One key per line: 32 hex characters, or base64 ending in '='.",
+        "data": {
+          "irks": "Extra identity resolving keys",
+          "use_private_ble_device": "Use the keys of Private BLE Device",
+          "known_devices_mode": "Known devices are"
+        },
+        "data_description": {
+          "use_private_ble_device": "Read each time this integration starts; the keys are not copied.",
+          "known_devices_mode": "Counted as household: left out of the room and visitor counts, shown in the household attribute, and they still make a room occupied. Ignored completely: left out of everything."
+        }
+      }
+    },
+    "error": {
+      "invalid_irk": "{invalid_count} line(s) are not a valid key."
+    },
+    "abort": {
+      "no_scanners": "No Bluetooth scanners found."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "area_devices": {
+        "name": "{area} BLE devices",
+        "state_attributes": {
+          "apple": {
+            "name": "Apple"
+          },
+          "samsung": {
+            "name": "Samsung"
+          },
+          "android": {
+            "name": "Android"
+          },
+          "household": {
+            "name": "Household"
+          },
+          "stationary": {
+            "name": "Stationary"
+          }
+        }
+      },
+      "total": {
+        "name": "Total"
+      },
+      "visitors": {
+        "name": "Visitors"
+      },
+      "unassigned": {
+        "name": "Unassigned"
+      },
+      "scanner_heard": {
+        "name": "{scanner} heard"
+      }
+    },
+    "binary_sensor": {
+      "area_occupied": {
+        "name": "{area} BLE occupied"
+      }
+    }
+  },
+  "exceptions": {
+    "no_scanner_in_area": {
+      "message": "No Bluetooth proxy is assigned to area {area}."
+    },
+    "not_loaded": {
+      "message": "Anonymous BLE Presence is not loaded."
+    }
+  },
+  "issues": {
+    "scanners_without_area": {
+      "title": "Bluetooth proxies without an area",
+      "description": "These Bluetooth proxies have no area, so devices nearest to them are counted as unassigned:\n\n{scanners}\n\nSet an area on the proxy's device, or set an area override in the Anonymous BLE Presence options."
+    }
+  },
+  "services": {
+    "calibrate": {
+      "name": "Calibrate",
+      "description": "Stand in an area with your phone. After the duration, returns per proxy the median RSSI of the strongest moving device heard in that area, to help set RSSI offsets.",
+      "fields": {
+        "area": {
+          "name": "Area",
+          "description": "The area you are standing in. It needs at least one proxy."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long to collect readings."
+        }
+      }
+    }
+  },
+  "selector": {
+    "known_devices_mode": {
+      "options": {
+        "household": "Counted as household",
+        "ignore": "Ignored completely"
+      }
+    }
+  }
+}
