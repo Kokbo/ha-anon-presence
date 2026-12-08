@@ -1,5 +1,10 @@
 # Anonymous BLE Presence
 
+[![CI](https://github.com/Kokbo/ha-anon-presence/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Kokbo/ha-anon-presence/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FKokbo%2Fha-anon-presence%2Fmain%2Fcustom_components%2Fanon_presence%2Fmanifest.json&query=%24.version&label=version)](CHANGELOG.md)
+[![Home Assistant](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FKokbo%2Fha-anon-presence%2Fmain%2Fhacs.json&query=%24.homeassistant&label=Home%20Assistant&suffix=%2B)](https://www.home-assistant.io/)
+[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
+
 A Home Assistant integration that estimates how many phone-like Bluetooth
 devices are in each room. It uses the Bluetooth proxies Home Assistant already
 has, such as ESPHome Bluetooth proxies or a local adapter.
@@ -16,17 +21,38 @@ Bluetooth callback, and it never asks for active scans or connections.
 
 ## Install
 
-1. In HACS, open **⋮ → Custom repositories**, add
-   `https://github.com/Kokbo/ha-anon-presence` with type **Integration**, then
-   install **Anonymous BLE Presence**.
-2. Restart Home Assistant.
-3. Go to **Settings → Devices & services → Add integration → Anonymous BLE
-   Presence**.
-4. Give every proxy an area: set it on the proxy's device (ESPHome or
+Requires Home Assistant 2026.1 or newer. CI runs the tests on 2026.1 and on
+the newest release the test harness supports, and starts the official Home
+Assistant container with the integration installed.
+
+### With HACS
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Kokbo&repository=ha-anon-presence&category=integration)
+
+1. Click the button, or in HACS open **⋮ → Custom repositories** and add
+   `https://github.com/Kokbo/ha-anon-presence` with type **Integration**.
+2. Download **Anonymous BLE Presence**, then restart Home Assistant.
+
+### Manually
+
+1. Download the source code of the
+   [latest release](https://github.com/Kokbo/ha-anon-presence/releases/latest).
+2. Copy its `custom_components/anon_presence` folder into the
+   `custom_components` folder next to your `configuration.yaml`, so you have
+   `/config/custom_components/anon_presence/`.
+3. Restart Home Assistant.
+
+Manual installs don't get update notifications; HACS installs do.
+
+### Set up
+
+[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=anon_presence)
+
+1. Click the button, or go to **Settings → Devices & services → Add
+   integration → Anonymous BLE Presence**.
+2. Give every proxy an area: set it on the proxy's device (ESPHome or
    Bluetooth device page), or in this integration's options. A repair issue
    lists proxies that have no area.
-
-Requires Home Assistant 2026.1 or newer. Tested on 2026.10.
 
 ## Entities
 
@@ -254,6 +280,25 @@ CI (`.github/workflows/ci.yml`) also runs the suite against the oldest
 supported Home Assistant (`requirements_test_min.txt`, Python 3.13), hassfest,
 HACS validation, and a smoke test that starts the official Home Assistant
 container with the integration installed (`.github/scripts/smoke-test.sh`).
+
+## Updates and releases
+
+- Versions follow [SemVer](https://semver.org/). The version is `version` in
+  `custom_components/anon_presence/manifest.json`, and every version has an
+  entry in [CHANGELOG.md](CHANGELOG.md).
+- Every release is a [GitHub release](https://github.com/Kokbo/ha-anon-presence/releases)
+  tagged `v<version>`, with its changelog entry as release notes. HACS offers
+  it as an update and shows those notes.
+- A pull request that changes the integration must raise the version (unless
+  that version hasn't been released yet) and add a changelog entry; CI checks
+  this. Once it is merged, the release workflow
+  (`.github/workflows/release.yml`) tags and publishes the release.
+- Renovate keeps CI tools and test dependencies up to date. Those don't ship
+  with the integration, so they don't produce a release.
+
+## Security
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 
