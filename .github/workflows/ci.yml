@@ -60,6 +60,9 @@ jobs:
       - name: Test the version check
         run: .github/scripts/test-check-version.sh
 
+      - name: Test the release script
+        run: .github/scripts/test-release.sh
+
   hassfest:
     name: hassfest
     runs-on: ubuntu-24.04
