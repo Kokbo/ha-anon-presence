@@ -1,0 +1,3 @@
+# Engine tests (tests/engine): plain Python, no Home Assistant.
+bluetooth-data-tools==1.29.24
+pytest==9.2.0

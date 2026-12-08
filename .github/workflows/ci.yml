@@ -1,0 +1,202 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install ruff and yamllint
+        env:
+          # renovate: datasource=pypi depName=ruff
+          RUFF_VERSION: 0.17.6
+          # renovate: datasource=pypi depName=yamllint
+          YAMLLINT_VERSION: 1.38.0
+        run: python -m pip install --quiet "ruff==${RUFF_VERSION}" "yamllint==${YAMLLINT_VERSION}"
+
+      - name: ruff
+        run: |
+          ruff check --output-format=github .
+          ruff format --check --diff .
+
+      - name: yamllint
+        run: yamllint --strict --format github .
+
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          shellcheck -x --enable=all .github/scripts/*.sh
+
+      - name: actionlint
+        env:
+          # renovate: datasource=github-releases depName=rhysd/actionlint
+          ACTIONLINT_VERSION: 1.7.12
+        run: |
+          go install "github.com/rhysd/actionlint/cmd/actionlint@v${ACTIONLINT_VERSION}"
+          "$(go env GOPATH)/bin/actionlint" -color
+
+      - name: Test the version check
+        run: .github/scripts/test-check-version.sh
+
+  hassfest:
+    name: hassfest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The image that home-assistant/actions/hassfest runs, pinned by digest
+      # here: the action itself always pulls :latest.
+      - name: hassfest
+        env:
+          # renovate: datasource=docker depName=ghcr.io/home-assistant/hassfest
+          HASSFEST_VERSION: 2026.11.3@sha256:d5269221a05a4b744f2bf88d22af9449f8c490bbc54c9097a9c53cd9cfc76bfe
+        run: |
+          docker run --rm --volume "${GITHUB_WORKSPACE}:/github/workspace" \
+            "ghcr.io/home-assistant/hassfest:${HASSFEST_VERSION}"
+
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # The image that hacs/action runs, pinned by digest here: the action
+      # itself always pulls :main. It validates the repository through the
+      # GitHub API (the pushed ref, or the pull request's head), so it needs
+      # no checkout.
+      - name: HACS validation
+        env:
+          # renovate: datasource=docker depName=ghcr.io/hacs/action
+          HACS_VERSION: main@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1
+          INPUT_CATEGORY: integration
+          # No brand icon yet (custom_components/anon_presence/brand/).
+          INPUT_IGNORE: brands
+          INPUT_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          docker run --rm \
+            --env INPUT_CATEGORY --env INPUT_IGNORE --env INPUT_GITHUB_TOKEN \
+            --env GITHUB_REPOSITORY --env GITHUB_ACTOR \
+            --env GITHUB_EVENT_PATH=/github/event.json \
+            --volume "${GITHUB_EVENT_PATH}:/github/event.json:ro" \
+            "ghcr.io/hacs/action:${HACS_VERSION}"
+
+  engine:
+    name: Engine tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - run: python -m pip install --quiet --requirement requirements_engine.txt
+      - run: python -m pytest tests/engine -p no:cacheprovider
+
+  ha-tests:
+    name: HA tests (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The newest Home Assistant the test harness supports.
+          - name: current
+            python: "3.14"
+            requirements: requirements_test.txt
+          # The oldest Home Assistant hacs.json claims to support.
+          - name: minimum
+            python: "3.13"
+            requirements: requirements_test_min.txt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install Home Assistant and test dependencies
+        env:
+          REQUIREMENTS: ${{ matrix.requirements }}
+        run: .github/scripts/install-test-deps.sh "${REQUIREMENTS}"
+
+      - run: python -m pytest tests -p no:cacheprovider
+
+  smoke:
+    name: HA smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start Home Assistant with the integration
+        env:
+          # renovate: datasource=docker depName=ghcr.io/home-assistant/home-assistant
+          HA_VERSION: 2026.11.3@sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847
+        run: .github/scripts/smoke-test.sh "ghcr.io/home-assistant/home-assistant:${HA_VERSION}"
+
+  version:
+    name: Version & changelog
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history and tags: the check compares with the base branch and
+          # looks up whether the current version is already released.
+          fetch-depth: 0
+
+      - name: Check the version bump and changelog entry
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: .github/scripts/check-version.sh "${BASE_SHA}"
