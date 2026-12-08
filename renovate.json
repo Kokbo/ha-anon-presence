@@ -1,0 +1,116 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "schedule:weekly"
+  ],
+  "timezone": "Europe/Amsterdam",
+  "platformAutomerge": false,
+  "pip_requirements": {
+    "managerFilePatterns": [
+      "/(^|/)requirements_[a-z_]+\\.txt$/"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "One PR for all GitHub Actions updates, once a release is a week old",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "GitHub Actions",
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Automerge low-risk Actions updates after CI passes (majors stay manual)",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Python versions in workflows follow the versions Home Assistant supports, not the newest release: change them by hand",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepNames": [
+        "python"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "PyPI (test harness, test dependencies, linters): wait a week before adopting a new release",
+      "matchDatasources": [
+        "pypi"
+      ],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Test harness: each release moves the Home Assistant version the tests run against, so it waits for review",
+      "matchPackageNames": [
+        "pytest-homeassistant-custom-component"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "The minimum-version harness follows hacs.json, not the newest release",
+      "matchFileNames": [
+        "requirements_test_min.txt"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Home Assistant images (smoke test, hassfest): one PR per Home Assistant release; PEP 440 versions, so betas and dev builds are not offered",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchDepNames": [
+        "ghcr.io/home-assistant/home-assistant",
+        "ghcr.io/home-assistant/hassfest"
+      ],
+      "versioning": "pep440",
+      "groupName": "Home Assistant CI images",
+      "prBodyNotes": [
+        "GHCR images have no release timestamps, so Renovate cannot hold this update back for a week. Check the release date on https://github.com/home-assistant/core/releases before merging."
+      ]
+    },
+    {
+      "description": "Docker images: digest updates have no release timestamp; don't hold them back for it",
+      "matchDatasources": [
+        "docker"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "CI tools and images pinned in workflow env (ruff, yamllint, actionlint, hassfest, HACS, Home Assistant): wait a week, never automerge",
+      "matchFileNames": [
+        ".github/workflows/**"
+      ],
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "minimumReleaseAge": "7 days",
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Versions annotated with a '# renovate:' comment in workflow env, optionally pinned by digest",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: extractVersion=(?<extractVersion>\\S+))?\\s+\\w+: \"?(?<currentValue>[^\\s\"@]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\"?"
+      ],
+      "extractVersionTemplate": "{{#if extractVersion}}{{{extractVersion}}}{{else}}^v?(?<version>.+)${{/if}}"
+    }
+  ]
+}
