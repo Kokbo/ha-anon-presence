@@ -105,6 +105,17 @@
       "unassigned": {
         "name": "Zonder ruimte"
       },
+      "devices": {
+        "name": "Apparaten",
+        "state_attributes": {
+          "devices": {
+            "name": "Apparaten"
+          },
+          "omitted": {
+            "name": "Niet getoond"
+          }
+        }
+      },
       "scanner_heard": {
         "name": "{scanner} gehoord"
       }
@@ -141,6 +152,16 @@
         "duration": {
           "name": "Duur",
           "description": "Hoe lang er metingen verzameld worden."
+        }
+      }
+    },
+    "explain": {
+      "name": "Apparaten uitleggen",
+      "description": "Toont elk telefoonachtig apparaat dat deze integratie volgt: waarvoor het telt, de ruimte, waarom, en het signaal dat elke proxy hoort. Adressen worden niet getoond. De uitleg is in het Engels.",
+      "fields": {
+        "notify": {
+          "name": "Melding",
+          "description": "Toon de lijst ook als melding."
         }
       }
     }

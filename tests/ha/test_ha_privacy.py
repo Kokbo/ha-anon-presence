@@ -8,6 +8,7 @@ import re
 from typing import Any
 from unittest.mock import patch
 
+from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
@@ -113,6 +114,15 @@ async def test_no_address_in_states_logs_diagnostics_or_responses(
 
     response = await _calibrate(hass, entry, phones, "living_room")
     assert_no_addresses(json.dumps(response, default=str))
+
+    with patch.object(persistent_notification, "async_create") as create:
+        response = await hass.services.async_call(
+            DOMAIN, "explain", {}, blocking=True, return_response=True
+        )
+    assert response is not None
+    assert len(response["devices"]) == 4
+    assert_no_addresses(json.dumps(response, default=str))
+    assert_no_addresses(json.dumps(create.call_args.args[1:], default=str))
 
     ours_logged = "\n".join(
         record.getMessage()

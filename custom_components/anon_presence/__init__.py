@@ -18,10 +18,12 @@ import voluptuous as vol
 from .const import (
     ATTR_AREA,
     ATTR_DURATION,
+    ATTR_NOTIFY,
     DEFAULT_CALIBRATION_SECONDS,
     DOMAIN,
     ISSUE_SCANNERS_WITHOUT_AREA,
     SERVICE_CALIBRATE,
+    SERVICE_EXPLAIN,
 )
 from .coordinator import AnonPresenceConfigEntry, AnonPresenceCoordinator
 
@@ -38,9 +40,11 @@ CALIBRATE_SCHEMA = vol.Schema(
     }
 )
 
+EXPLAIN_SCHEMA = vol.Schema({vol.Optional(ATTR_NOTIFY, default=True): cv.boolean})
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the calibrate action."""
+    """Register the actions."""
     _async_setup_services(hass)
     return True
 
@@ -75,18 +79,26 @@ async def _async_options_updated(
 
 
 @callback
+def _coordinator(hass: HomeAssistant) -> AnonPresenceCoordinator:
+    entries: list[AnonPresenceConfigEntry] = hass.config_entries.async_loaded_entries(
+        DOMAIN
+    )
+    if not entries:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="not_loaded"
+        )
+    return entries[0].runtime_data
+
+
+@callback
 def _async_setup_services(hass: HomeAssistant) -> None:
     async def _async_calibrate(call: ServiceCall) -> ServiceResponse:
-        entries: list[AnonPresenceConfigEntry] = (
-            hass.config_entries.async_loaded_entries(DOMAIN)
-        )
-        if not entries:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="not_loaded"
-            )
-        return await entries[0].runtime_data.async_calibrate(
+        return await _coordinator(hass).async_calibrate(
             call.data[ATTR_AREA], call.data[ATTR_DURATION]
         )
+
+    async def _async_explain(call: ServiceCall) -> ServiceResponse:
+        return _coordinator(hass).async_explain(call.data[ATTR_NOTIFY])
 
     hass.services.async_register(
         DOMAIN,
@@ -94,4 +106,11 @@ def _async_setup_services(hass: HomeAssistant) -> None:
         _async_calibrate,
         schema=CALIBRATE_SCHEMA,
         supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_EXPLAIN,
+        _async_explain,
+        schema=EXPLAIN_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )

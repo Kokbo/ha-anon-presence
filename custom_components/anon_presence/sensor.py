@@ -30,12 +30,17 @@ async def async_setup_entry(
     """Add the global sensors now, area and scanner sensors as they appear."""
     coordinator = entry.runtime_data
     async_add_entities(
-        GlobalCountSensor(coordinator, key, getter)
-        for key, getter in (
-            ("total", lambda snap: snap.total),
-            ("visitors", lambda snap: snap.visitors),
-            ("unassigned", lambda snap: snap.unassigned),
-        )
+        [
+            *(
+                GlobalCountSensor(coordinator, key, getter)
+                for key, getter in (
+                    ("total", lambda snap: snap.total),
+                    ("visitors", lambda snap: snap.visitors),
+                    ("unassigned", lambda snap: snap.unassigned),
+                )
+            ),
+            DevicesSensor(coordinator),
+        ]
     )
 
     known_areas: set[str] = set()
@@ -131,6 +136,35 @@ class AreaDevicesSensor(AnonPresenceEntity, SensorEntity):
 
     def _state_key(self) -> Any:
         return self._counts
+
+
+class DevicesSensor(AnonPresenceEntity, SensorEntity):
+    """Every device the engine tracks, with what it counts as and why.
+
+    The list holds no addresses and no signal levels, so it changes only when
+    a device's status, room, proxy or reason changes. It is not recorded.
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "devices"
+    _unrecorded_attributes = frozenset({"devices", "omitted"})
+
+    def __init__(self, coordinator: AnonPresenceCoordinator) -> None:
+        """Initialize."""
+        super().__init__(coordinator, "devices", "sensor.anon_presence_devices")
+
+    @property
+    def native_value(self) -> int:
+        """Return the number of devices listed."""
+        return len(self.coordinator.data.devices)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the devices (not recorded)."""
+        return self.coordinator.describe_devices(self.coordinator.data.devices)
+
+    def _state_key(self) -> Any:
+        return (self.coordinator.data.devices, self.coordinator.scanners)
 
 
 class ScannerHeardSensor(AnonPresenceEntity, SensorEntity):
