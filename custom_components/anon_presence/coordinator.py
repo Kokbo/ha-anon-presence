@@ -502,6 +502,63 @@ class AnonPresenceCoordinator(DataUpdateCoordinator[Snapshot]):
             )
         return {"devices": rows, "not_listed": not_listed}
 
+    @callback
+    def map_data(self) -> dict[str, Any]:
+        """Return the proxy map: every proxy, and every device with its signals.
+
+        Proxies are numbered (`p0`, `p1`, ...) in a fixed order instead of
+        by their Bluetooth MAC. Devices are keyed by track (`t3`), or by
+        position while they wait for one (`w1`). At most MAX_LISTED devices,
+        counted ones first.
+        """
+        ctx = self.explain_context()
+        sources = sorted(self.scanners)
+        proxy_ids = {source: f"p{index}" for index, source in enumerate(sources)}
+        explanations = ordered(
+            self.engine.explain(MONOTONIC_TIME(), with_signals=True), ctx
+        )
+        devices: list[dict[str, Any]] = []
+        waiting = 0
+        for exp in explanations[:MAX_LISTED]:
+            if exp.track_id is None:
+                waiting += 1
+                key = f"w{waiting}"
+            else:
+                key = f"t{exp.track_id}"
+            row = describe(exp, ctx)
+            devices.append(
+                {
+                    "key": key,
+                    "id": exp.track_id,
+                    "type": row["type"],
+                    "status": row["status"],
+                    "room": row["room"],
+                    "why": row["why"],
+                    "links": [
+                        {
+                            "proxy": proxy_ids[source],
+                            "rssi": round(rssi),
+                            "nearest": source == exp.scanner,
+                        }
+                        for source, rssi in exp.signals
+                        if source in proxy_ids
+                    ],
+                }
+            )
+        return {
+            "proxies": [
+                {
+                    "id": proxy_ids[source],
+                    "name": self.scanners[source].name,
+                    "room": ctx.proxy_rooms.get(source),
+                }
+                for source in sources
+            ],
+            "devices": devices,
+            "omitted": max(0, len(explanations) - MAX_LISTED),
+            "min_rssi": self.engine.config.min_rssi,
+        }
+
     # -- calibration -----------------------------------------------------------
 
     async def async_calibrate(self, area_id: str, duration: float) -> dict[str, Any]:

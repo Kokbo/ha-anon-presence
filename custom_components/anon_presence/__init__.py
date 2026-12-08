@@ -26,6 +26,7 @@ from .const import (
     SERVICE_EXPLAIN,
 )
 from .coordinator import AnonPresenceConfigEntry, AnonPresenceCoordinator
+from .map_card import async_setup_map
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
@@ -44,8 +45,9 @@ EXPLAIN_SCHEMA = vol.Schema({vol.Optional(ATTR_NOTIFY, default=True): cv.boolean
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the actions."""
+    """Register the actions and the proxy map."""
     _async_setup_services(hass)
+    await async_setup_map(hass)
     return True
 
 

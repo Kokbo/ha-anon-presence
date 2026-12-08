@@ -14,6 +14,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.anon_presence.const import CONF_IRKS, DOMAIN
 from custom_components.anon_presence.diagnostics import (
@@ -87,6 +88,7 @@ async def test_no_address_in_states_logs_diagnostics_or_responses(
     phones: Phones,
     entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
+    hass_ws_client: WebSocketGenerator,
 ) -> None:
     caplog.set_level(logging.DEBUG, logger="custom_components.anon_presence")
     phones.show(PHONE_1, IPHONE, {proxies.living: -55, proxies.kitchen: -80})
@@ -123,6 +125,12 @@ async def test_no_address_in_states_logs_diagnostics_or_responses(
     assert len(response["devices"]) == 4
     assert_no_addresses(json.dumps(response, default=str))
     assert_no_addresses(json.dumps(create.call_args.args[1:], default=str))
+
+    client = await hass_ws_client()
+    await client.send_json_auto_id({"type": "anon_presence/map"})
+    msg = await client.receive_json()
+    assert len(msg["result"]["devices"]) == 4
+    assert_no_addresses(json.dumps(msg))
 
     ours_logged = "\n".join(
         record.getMessage()
