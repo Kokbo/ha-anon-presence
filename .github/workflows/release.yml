@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "custom_components/anon_presence/**"
+  # For the first release, or to retry a failed one.
+  workflow_dispatch:
+
+permissions: {}
+
+# Serialize runs so two merges in a row can't race on the same tag. Never
+# cancel: a cancelled run could skip a release.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the tag and the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # main as it is now: see release.sh for why the tip is tagged.
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Create the release if this version has none
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: .github/scripts/release.sh
