@@ -66,6 +66,9 @@ jobs:
       - name: Test the release script
         run: .github/scripts/test-release.sh
 
+      - name: Check the map card's JavaScript syntax
+        run: node --check custom_components/anon_presence/frontend/anon-presence-map-card.js
+
   hassfest:
     name: hassfest
     runs-on: ubuntu-24.04

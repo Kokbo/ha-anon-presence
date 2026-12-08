@@ -224,6 +224,55 @@ not listed: ones that are not phone-like (earbuds, watches, trackers), and
 known devices when they are set to be ignored. Public (fixed) addresses are
 never counted.
 
+## Proxy map
+
+The integration comes with a dashboard card that draws Home Assistant, your
+Bluetooth proxies and every device they hear, much like the Bluetooth
+visualization in Home Assistant's settings, but without addresses: devices
+are shown by number and kind (`#3 Apple`).
+
+- **Home Assistant** is the square in the middle, linked to every proxy.
+- **Proxies** are cyan, with their room under the name; a proxy without a
+  room is grey.
+- **Devices** are coloured by status: visitor, household, waiting,
+  stationary or left (see [Which devices count, and
+  why](#which-devices-count-and-why)). A dashed ring means the device has no
+  room, so it counts as unassigned.
+- **Lines** go from each device to every proxy that hears it. The thick line,
+  with the signal in dBm, goes to the proxy the device counts for; it is
+  dashed when that proxy has no room or hears it too weakly. Thin lines are
+  the other proxies that hear it, fainter when the signal is weaker. Stronger
+  signals pull a device closer to a proxy.
+- Hover over a device for its reason and the signal at every proxy.
+- **Drag** to pan. Zoom with the **+** and **−** buttons, or Ctrl + scroll (a
+  trackpad pinch works too); **⤢** fits the whole map again.
+- **Click** a device or proxy to highlight what it is connected to; the rest
+  dims. The signal then shows on every highlighted line, and the line under
+  the map says why a device counts as it does, or how many devices a proxy
+  hears. Click it again, click empty space or press Escape to clear.
+- While the mouse is over the map, nothing moves, so nodes stay where you
+  click them.
+
+The card is loaded on every dashboard automatically; there is no resource to
+add. Edit a dashboard, add a card and search for *Anonymous BLE Presence
+map*, or add it in YAML:
+
+```yaml
+type: custom:anon-presence-map-card
+title: BLE devices  # optional
+height: 500         # optional, pixels
+refresh: 5          # optional, seconds (at least 2)
+show_left: true     # optional, false hides devices that have left
+```
+
+For a full-screen map, put it in a view of the *Panel* type.
+
+The card asks for the map every few seconds, and only while it is on
+screen; nothing is written to the state machine or the recorder. It shows at
+most 50 devices, counted ones first. Only administrators can see the map;
+other users get a message instead. After updating the integration, reload
+the browser once to get the new card.
+
 ## Known devices (household)
 
 Devices whose identity resolving key (IRK) is known are recognised whatever
@@ -355,6 +404,8 @@ several dB. Use the **calibrate** action to even them out:
 - The Devices sensor and the explain action show devices by a number that
   restarts at 1 on every start, with their kind, room and proxy names, never
   their addresses. The sensor's list is not recorded.
+- The proxy map shows the same, plus signal levels, to administrators only.
+  It is fetched while the card is on screen and stored nowhere.
 - IRKs you enter are stored in this integration's options, like Private BLE
   Device stores its own. Private BLE Device keys are read, not copied.
 - Counting other people's devices, even anonymously, may be subject to local

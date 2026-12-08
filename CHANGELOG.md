@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- Proxy map: a dashboard card that draws Home Assistant, your Bluetooth
+  proxies and every phone-like device they hear, with a line to each proxy
+  that hears a device and the signal on the line to the proxy it counts for.
+  Devices are coloured by status and shown by number, never by address.
+  Drag to pan, zoom with the buttons or Ctrl + scroll, and click a device or
+  proxy to highlight its connections and see its details.
+  It ships with the integration (no resource to add), refreshes every few
+  seconds while it is on screen, records nothing, and is for administrators.
+
 ## 0.2.0
 
 - See which devices are counted where, and why. The new diagnostic
