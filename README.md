@@ -237,22 +237,23 @@ plain Python with no Home Assistant imports. Its tests run without Home
 Assistant:
 
 ```bash
-pip install pytest bluetooth-data-tools
+pip install -r requirements_engine.txt
 pytest tests/engine
 ```
 
-The full suite needs Python 3.14 (Home Assistant 2026.3+):
+The full suite needs Python 3.14 (Home Assistant 2026.3+).
+`install-test-deps.sh` installs the test harness and the requirements of the
+Bluetooth integration for the Home Assistant version under test:
 
 ```bash
-docker run --rm -v "$PWD:/work" -w /work python:3.14-slim \
-  sh -c "pip install -r requirements_test.txt && pytest"
+docker run --rm -v "$PWD:/work" -w /work python:3.14 \
+  sh -c ".github/scripts/install-test-deps.sh requirements_test.txt && pytest"
 ```
 
-hassfest:
-
-```bash
-docker run --rm -v "$PWD:/github/workspace" ghcr.io/home-assistant/hassfest
-```
+CI (`.github/workflows/ci.yml`) also runs the suite against the oldest
+supported Home Assistant (`requirements_test_min.txt`, Python 3.13), hassfest,
+HACS validation, and a smoke test that starts the official Home Assistant
+container with the integration installed (`.github/scripts/smoke-test.sh`).
 
 ## License
 

@@ -1,0 +1,4 @@
+# The oldest Home Assistant this integration supports, as "homeassistant" in
+# hacs.json says: the test harness release for Home Assistant 2026.1.0.
+# Change it together with hacs.json; Renovate leaves it alone.
+pytest-homeassistant-custom-component==0.13.305

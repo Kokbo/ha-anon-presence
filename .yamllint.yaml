@@ -1,0 +1,15 @@
+---
+# yamllint configuration (used by .github/workflows/ci.yml).
+extends: default
+
+rules:
+  # Long URLs, regexes and descriptions are fine.
+  line-length: disable
+  # Workflows and services.yaml don't use a leading "---".
+  document-start: disable
+  # Renovate writes "# vX.Y.Z" one space after pinned action SHAs.
+  comments:
+    min-spaces-from-content: 1
+  # Allow GitHub Actions' "on:" key.
+  truthy:
+    check-keys: false
