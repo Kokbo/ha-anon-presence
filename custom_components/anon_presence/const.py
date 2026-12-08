@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Final
 
-DOMAIN: Final = "anon_presence"
+DOMAIN: Final = "anon_presence"  # test: shipped change without a version bump
 TITLE: Final = "Anonymous BLE Presence"
 
 POLL_INTERVAL: Final = timedelta(seconds=2)
