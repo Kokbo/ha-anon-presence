@@ -97,12 +97,10 @@ jobs:
           # renovate: datasource=docker depName=ghcr.io/hacs/action
           HACS_VERSION: main@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1
           INPUT_CATEGORY: integration
-          # No brand icon yet (custom_components/anon_presence/brand/).
-          INPUT_IGNORE: brands
           INPUT_GITHUB_TOKEN: ${{ github.token }}
         run: |
           docker run --rm \
-            --env INPUT_CATEGORY --env INPUT_IGNORE --env INPUT_GITHUB_TOKEN \
+            --env INPUT_CATEGORY --env INPUT_GITHUB_TOKEN \
             --env GITHUB_REPOSITORY --env GITHUB_ACTOR \
             --env GITHUB_EVENT_PATH=/github/event.json \
             --volume "${GITHUB_EVENT_PATH}:/github/event.json:ro" \

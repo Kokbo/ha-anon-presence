@@ -123,6 +123,23 @@ async def test_counts_follow_phones(
     assert _state(hass, "sensor.anon_presence_total") == "0"
 
 
+async def test_renamed_entity_keeps_updating(
+    hass: HomeAssistant, proxies: Proxies, phones: Phones
+) -> None:
+    registry = er.async_get(hass)
+    registry.async_update_entity(
+        "sensor.kitchen_ble_devices", new_entity_id="sensor.keuken_telefoons"
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.kitchen_ble_devices") is None
+    assert _state(hass, "sensor.keuken_telefoons") == "0"
+
+    phones.show(PHONE_2, GALAXY, {proxies.kitchen: -60, proxies.living: -82})
+    await phones.run(20)
+    assert _state(hass, "sensor.keuken_telefoons") == "1"
+    assert hass.states.get("sensor.kitchen_ble_devices") is None
+
+
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
