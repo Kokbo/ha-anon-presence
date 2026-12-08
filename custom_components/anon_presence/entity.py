@@ -48,3 +48,12 @@ class AnonPresenceEntity(CoordinatorEntity[AnonPresenceCoordinator]):
         """Remember what was written first."""
         await super().async_added_to_hass()
         self._written = (self.available, self._state_key())
+
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Opt in to in-place entity ID changes (Home Assistant 2026.11+).
+
+        Nothing here is keyed on the entity ID, so there is nothing to move.
+        Without this method, Home Assistant removes and re-adds the entity
+        on a rename; that fallback ends in 2027.11.
+        """

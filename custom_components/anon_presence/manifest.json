@@ -1,6 +1,7 @@
 {
   "domain": "anon_presence",
   "name": "Anonymous BLE Presence",
+  "categories": ["presence_location", "sensors.motion_presence"],
   "codeowners": ["@Kokbo"],
   "config_flow": true,
   "dependencies": ["bluetooth"],
