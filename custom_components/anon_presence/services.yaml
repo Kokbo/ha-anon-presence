@@ -12,3 +12,9 @@ calibrate:
           max: 600
           step: 5
           unit_of_measurement: s
+explain:
+  fields:
+    notify:
+      default: true
+      selector:
+        boolean:

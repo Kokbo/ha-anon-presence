@@ -456,6 +456,121 @@ def test_track_views_do_not_leak_beyond_engine_without_address_field() -> None:
     assert view.raw_rssi == {A: -60}
 
 
+# -- explain ---------------------------------------------------------------------
+
+Status = eng.Status
+Reason = eng.RoomReason
+
+
+def test_explain_says_where_each_visitor_is_and_why() -> None:
+    world = World(AREAS)
+    world.show(X, IPHONE, {A: -55, B: -80})  # nearest: living
+    world.show(Y, SAMSUNG, {A: -90, C: -50})  # the scanner with an area: too weak
+    world.show(Z, ANDROID, {C: -50})  # only the scanner without an area
+    world.run_for(20)
+    assert world.engine.explain(world.now) == [
+        eng.Explanation(
+            world.track_id(X),
+            eng.Category.APPLE,
+            Status.VISITOR,
+            "living",
+            A,
+            Reason.NEAREST,
+        ),
+        eng.Explanation(
+            world.track_id(Y),
+            eng.Category.SAMSUNG,
+            Status.VISITOR,
+            None,
+            A,
+            Reason.TOO_WEAK,
+        ),
+        eng.Explanation(
+            world.track_id(Z),
+            eng.Category.ANDROID,
+            Status.VISITOR,
+            None,
+            C,
+            Reason.NO_AREA_SCANNER,
+        ),
+    ]
+    snap = world.snap()
+    assert (snap.total, snap.visitors, snap.unassigned) == (3, 3, 2)
+    assert snap.devices == tuple(world.engine.explain(world.now))
+
+
+def test_explain_waiting_quiet_and_left() -> None:
+    world = World(AREAS)
+    world.show(X, IPHONE, {A: -60})
+    world.tick()
+    (waiting,) = world.engine.explain(world.now)
+    assert (waiting.track_id, waiting.status, waiting.area, waiting.room_reason) == (
+        None,
+        Status.WAITING,
+        "living",
+        Reason.NEAREST,
+    )
+
+    world.run_for(20)
+    world.hide(X)
+    world.run_for(8)  # last heard 8.5 s ago: quiet, still counted
+    (quiet,) = world.engine.explain(world.now)
+    assert (quiet.status, quiet.area, quiet.room_reason) == (
+        Status.VISITOR,
+        "living",
+        Reason.QUIET,
+    )
+    assert world.snap().areas["living"].devices == 1
+
+    world.run_for(8)  # 16.5 s: no longer counted, not yet forgotten
+    (left,) = world.engine.explain(world.now)
+    assert (left.status, left.area) == (Status.LEFT, "living")
+    assert world.snap().total == 0
+
+
+def test_explain_stationary_and_household() -> None:
+    world = World(AREAS, config=TWO_MINUTES, irks=[SPEC_IRK])
+    world.show(X, IPHONE, {A: -60, B: -80})
+    world.show(SPEC_RPA, UNKNOWN, {B: -58})
+    world.run_for(200)
+    explained = {e.category: e for e in world.engine.explain(world.now)}
+    stationary = explained[eng.Category.APPLE]
+    household = explained[eng.Category.OTHER]
+    assert (stationary.status, stationary.area) == (Status.STATIONARY, "living")
+    assert stationary.known_key is None
+    # A household phone left lying around is stationary too.
+    assert (household.status, household.area) == (Status.STATIONARY, "kitchen")
+    assert household.known_key == 0
+
+    world.show(SPEC_RPA, UNKNOWN, {A: -50})  # picked up, carried to the living
+    world.run_for(8)
+    household = next(
+        e for e in world.engine.explain(world.now) if e.known_key is not None
+    )
+    assert (household.status, household.area, household.room_reason) == (
+        Status.HOUSEHOLD,
+        "living",
+        Reason.NEAREST,
+    )
+
+
+def test_explain_signals_only_on_request_and_stable_while_rssi_wobbles() -> None:
+    world = World(AREAS, offsets={B: 3})
+    world.show(X, IPHONE, {A: -55, B: -80})
+    world.run_for(20)
+    plain = world.engine.explain(world.now)
+    (detailed,) = world.engine.explain(world.now, with_signals=True)
+    assert plain[0].signals == ()
+    assert plain[0].seen_ago is None
+    assert detailed.signals == ((A, -55.0), (B, -77.0))  # offset included
+    assert detailed.seen_ago == 0.5
+
+    world.show(X, IPHONE, {A: -61, B: -75})
+    world.run_for(20)
+    assert world.engine.explain(world.now) == plain
+    assert world.engine.explain(world.now, with_signals=True) != [detailed]
+
+
 # -- performance -------------------------------------------------------------------
 
 

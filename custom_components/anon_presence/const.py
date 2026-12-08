@@ -37,10 +37,12 @@ DEFAULT_STATIONARY_HOURS: Final = 3.0
 DEFAULT_USE_PRIVATE_BLE_DEVICE: Final = True
 DEFAULT_KNOWN_DEVICES_MODE: Final = "household"
 
-# Action
+# Actions
 SERVICE_CALIBRATE: Final = "calibrate"
 ATTR_AREA: Final = "area"
 ATTR_DURATION: Final = "duration"
 DEFAULT_CALIBRATION_SECONDS: Final = 60
+SERVICE_EXPLAIN: Final = "explain"
+ATTR_NOTIFY: Final = "notify"
 
 ISSUE_SCANNERS_WITHOUT_AREA: Final = "scanners_without_area"

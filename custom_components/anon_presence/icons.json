@@ -4,6 +4,9 @@
       "area_devices": {
         "default": "mdi:cellphone-wireless"
       },
+      "devices": {
+        "default": "mdi:format-list-bulleted"
+      },
       "scanner_heard": {
         "default": "mdi:bluetooth-audio"
       },
@@ -21,6 +24,9 @@
   "services": {
     "calibrate": {
       "service": "mdi:tune-vertical"
+    },
+    "explain": {
+      "service": "mdi:information-outline"
     }
   }
 }

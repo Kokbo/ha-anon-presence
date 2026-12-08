@@ -362,6 +362,57 @@ class AreaCounts:
     stationary: int = 0
 
 
+class Status(StrEnum):
+    """What a device counts as, in the order `snapshot` decides it."""
+
+    VISITOR = "visitor"
+    """Counted in its area, in visitors and in the total."""
+    HOUSEHOLD = "household"
+    """A known IRK resolves it: counted apart, and in the total."""
+    STATIONARY = "stationary"
+    """Left lying in one area with a steady signal: not counted."""
+    WAITING = "waiting"
+    """A new address within its grace period: not counted yet."""
+    LEFT = "left"
+    """Not heard within max_reading_age: no longer counted."""
+
+
+class RoomReason(StrEnum):
+    """Why a device has the area it has (or none)."""
+
+    NEAREST = "nearest"
+    """The nearest scanner with an area (with hysteresis) hears it."""
+    TOO_WEAK = "too_weak"
+    """Scanners with an area hear it, but all below min_rssi."""
+    NO_AREA_SCANNER = "no_area_scanner"
+    """Only scanners without an area hear it."""
+    QUIET = "quiet"
+    """Not heard for disappear_after seconds: it keeps its last area."""
+
+
+@dataclass(frozen=True, slots=True)
+class Explanation:
+    """Why one device counts the way it does. Holds no address.
+
+    `scanner` is the nearest scanner with an area for NEAREST and QUIET, the
+    strongest scanner with an area for TOO_WEAK, and the strongest scanner
+    for NO_AREA_SCANNER. `known_key` is the index of the IRK that resolves a
+    household device. `signals` (smoothed dBm per scanner, offset included,
+    strongest first) and `seen_ago` are filled in only on request: without
+    them, explanations compare equal while the signal levels wobble.
+    """
+
+    track_id: int | None
+    category: Category
+    status: Status
+    area: str | None
+    scanner: str | None
+    room_reason: RoomReason
+    known_key: int | None = None
+    signals: tuple[tuple[str, float], ...] = ()
+    seen_ago: float | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class Snapshot:
     """Everything the entities show, comparable with ==."""
@@ -371,6 +422,7 @@ class Snapshot:
     visitors: int
     unassigned: int
     heard: dict[str, int]
+    devices: tuple[Explanation, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -877,6 +929,96 @@ class PresenceEngine:
             visitors=visitors,
             unassigned=unassigned,
             heard=dict(self._heard),
+            devices=tuple(self.explain(now)),
+        )
+
+    def explain(self, now: float, *, with_signals: bool = False) -> list[Explanation]:
+        """Explain every track, then every address still waiting for one.
+
+        The status follows the same precedence as `snapshot`: left, then
+        stationary, then household, then visitor.
+        """
+        cfg = self.config
+        explanations: list[Explanation] = []
+        for track in self._tracks.values():
+            if now - track.last_seen > cfg.max_reading_age:
+                status = Status.LEFT
+            elif track.stationary:
+                status = Status.STATIONARY
+            elif track.household:
+                status = Status.HOUSEHOLD
+            else:
+                status = Status.VISITOR
+            explanations.append(
+                self._explain(
+                    track.current,
+                    now,
+                    with_signals,
+                    track_id=track.track_id,
+                    category=track.category,
+                    status=status,
+                    area=track.area,
+                    known_key=track.irk,
+                    last_seen=track.last_seen,
+                )
+            )
+        for state in self._addresses.values():
+            if state.track is None:
+                explanations.append(
+                    self._explain(
+                        state,
+                        now,
+                        with_signals,
+                        track_id=None,
+                        category=state.category,
+                        status=Status.WAITING,
+                        area=state.area,
+                        known_key=state.irk,
+                        last_seen=state.last_seen,
+                    )
+                )
+        return explanations
+
+    def _explain(
+        self,
+        state: _Address,
+        now: float,
+        with_signals: bool,
+        *,
+        track_id: int | None,
+        category: Category,
+        status: Status,
+        area: str | None,
+        known_key: int | None,
+        last_seen: float,
+    ) -> Explanation:
+        smoothed = state.smoothed
+        if now - state.last_seen > self.config.disappear_after or not smoothed:
+            reason, scanner = RoomReason.QUIET, state.incumbent
+        elif state.incumbent is not None:
+            reason, scanner = RoomReason.NEAREST, state.incumbent
+        elif in_area := [s for s in smoothed if s in self._scanner_areas]:
+            reason = RoomReason.TOO_WEAK
+            scanner = max(in_area, key=smoothed.__getitem__)
+        else:
+            reason = RoomReason.NO_AREA_SCANNER
+            scanner = max(smoothed, key=smoothed.__getitem__)
+        if not with_signals:
+            return Explanation(
+                track_id, category, status, area, scanner, reason, known_key
+            )
+        return Explanation(
+            track_id,
+            category,
+            status,
+            area,
+            scanner,
+            reason,
+            known_key,
+            signals=tuple(
+                sorted(smoothed.items(), key=lambda item: item[1], reverse=True)
+            ),
+            seen_ago=now - last_seen,
         )
 
     def tracks(self, now: float) -> list[TrackView]:

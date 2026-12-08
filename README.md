@@ -70,6 +70,7 @@ Global:
 | `sensor.anon_presence_total` | All present tracks that are not stationary, including those without an area. |
 | `sensor.anon_presence_visitors` | Total minus household devices. |
 | `sensor.anon_presence_unassigned` | Present tracks that no proxy with an area heard strongly enough. |
+| `sensor.anon_presence_devices` | Diagnostic: the number of devices tracked, with a `devices` attribute that lists each one and why it counts as it does. See [Which devices count, and why](#which-devices-count-and-why). |
 | `sensor.anon_presence_<proxy>_heard` | Diagnostic, disabled by default: phone-like addresses the proxy heard in the last poll. |
 
 `<area>` is the area ID, which is the area's name in lower case with
@@ -107,6 +108,121 @@ Every 2 seconds the integration reads the adverts each proxy holds, then:
    longer than `stationary_hours` with a steady signal: the 10th-to-90th
    percentile spread of its per-minute RSSI is under 6 dB.
 7. **Count** tracks per area. A track is dropped 60 s after its last advert.
+
+## Which devices count, and why
+
+Every device the integration tracks has a status. The status decides which
+counts it adds to:
+
+| Status | Meaning | Counted in |
+|---|---|---|
+| `visitor` | Phone-like, not a known device, not stationary. | Its room's *BLE devices* and *BLE occupied*, *Visitors* and *Total*. Without a room: *Visitors*, *Total* and *Unassigned*. |
+| `household` | A known key resolves its address (see [Known devices](#known-devices-household)). | Its room's *BLE occupied* and the `household` attribute of *BLE devices*, and *Total*. Without a room: *Total* and *Unassigned*. |
+| `waiting` | A new address, heard for less than about 8 s. It may still turn out to be the next address of a device that just went quiet. | Nothing yet. |
+| `stationary` | Stayed in one room longer than `stationary_hours` with a steady signal. | Only the `stationary` attribute of its room's *BLE devices*. |
+| `left` | Not heard for 15 s. Forgotten after 60 s. | Nothing. |
+
+The reason for the room is one of:
+
+- **Nearest proxy with a room: X.** X hears it best, after offsets and
+  [hysteresis](#how-it-works).
+- **No room: the proxies with a room hear it below −85 dBm.** The device is
+  far away, often next door. See *Minimum RSSI* in the options.
+- **No room: only proxies without a room hear it.** Give that proxy an area.
+- **Not heard for over 5 s; keeps its last room.** Usually an address
+  rotation, or a device that is leaving.
+
+### On a dashboard
+
+`sensor.anon_presence_devices` lists up to 50 devices in its `devices`
+attribute, counted ones first. Each entry has `id` (a number per start;
+`null` while waiting), `type`, `status`, `room`, `proxy`, `counted_in`,
+`detected_by` (why it counts as phone-like) and `why`. It holds no signal
+levels, so it only changes when a device changes status, room, proxy or
+reason. The text is in English.
+
+A Markdown card that shows it:
+
+```yaml
+type: markdown
+title: BLE devices
+content: |
+  {% for d in state_attr('sensor.anon_presence_devices', 'devices') or [] %}
+  **{{ '#' ~ d.id if d.id is not none else 'new' }} {{ d.type | title }}** · {{ d.status }}{{ ' · ' ~ d.room if d.room else '' }}<br>
+  {{ d.why }}{% if d.counted_in %}<br>*Counted in: {{ d.counted_in | join(', ') }}*{% endif %}
+
+  {% else %}
+  No phone-like devices heard.
+  {% endfor %}
+```
+
+The attributes are not recorded. The state (the number of devices) is
+recorded each time the list changes; to keep the sensor out of the recorder
+altogether:
+
+```yaml
+recorder:
+  exclude:
+    entities:
+      - sensor.anon_presence_devices
+```
+
+### With signal levels
+
+The **explain** action returns the same list with the signal each proxy hears
+right now (median dBm, after the proxy's offset), and shows it as a
+notification table. A dashboard button for it:
+
+```yaml
+type: button
+name: Explain devices
+icon: mdi:information-outline
+tap_action:
+  action: perform-action
+  perform_action: anon_presence.explain
+```
+
+From **Developer tools → Actions**, with `notify: false` to get only the
+response:
+
+```yaml
+action: anon_presence.explain
+data:
+  notify: false
+```
+
+```yaml
+devices:
+  - id: 3
+    type: apple
+    status: household
+    room: Study
+    proxy: study-proxy
+    counted_in:
+      - Study BLE occupied
+      - Study BLE devices (household)
+      - Total
+    detected_by: Apple Nearby Info or Handoff advert
+    why: >-
+      Known device: its address resolves with the key of Private BLE Device
+      "Phone". Nearest proxy with a room: study-proxy.
+    seen_ago: 0.4
+    signals:
+      - proxy: study-proxy
+        room: Study
+        rssi: -58
+      - proxy: hall-proxy
+        room: Hall
+        rssi: -79
+not_listed:
+  not_phone_like: 12
+  known_ignored: 0
+```
+
+`not_listed` counts the private addresses heard in the last minute that are
+not listed: ones that are not phone-like (earbuds, watches, trackers), and
+known devices when they are set to be ignored. Public (fixed) addresses are
+never counted.
 
 ## Known devices (household)
 
@@ -236,6 +352,9 @@ several dB. Use the **calibrate** action to even them out:
   and changes on every restart, so hashes cannot be linked across restarts.
   IRKs are redacted.
 - The calibrate action returns per-proxy readings, never addresses.
+- The Devices sensor and the explain action show devices by a number that
+  restarts at 1 on every start, with their kind, room and proxy names, never
+  their addresses. The sensor's list is not recorded.
 - IRKs you enter are stored in this integration's options, like Private BLE
   Device stores its own. Private BLE Device keys are read, not copied.
 - Counting other people's devices, even anonymously, may be subject to local
@@ -243,6 +362,8 @@ several dB. Use the **calibrate** action to even them out:
 
 ## Troubleshooting
 
+- **Run the explain action** (see [Which devices count, and why](#which-devices-count-and-why))
+  to see each device's status, room, signals and the reason.
 - **Download diagnostics** from the integration page. It shows each proxy's
   area, offset and heard count, and a sample of tracks with hashed addresses,
   per-proxy median RSSI, area and kind.

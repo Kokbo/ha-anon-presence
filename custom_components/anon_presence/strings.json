@@ -105,6 +105,17 @@
       "unassigned": {
         "name": "Unassigned"
       },
+      "devices": {
+        "name": "Devices",
+        "state_attributes": {
+          "devices": {
+            "name": "Devices"
+          },
+          "omitted": {
+            "name": "Not shown"
+          }
+        }
+      },
       "scanner_heard": {
         "name": "{scanner} heard"
       }
@@ -141,6 +152,16 @@
         "duration": {
           "name": "Duration",
           "description": "How long to collect readings."
+        }
+      }
+    },
+    "explain": {
+      "name": "Explain devices",
+      "description": "Lists every phone-like device this integration tracks: what it counts as, its room, why, and the signal each proxy hears. No addresses are shown. The explanations are in English.",
+      "fields": {
+        "notify": {
+          "name": "Notification",
+          "description": "Also show the list as a notification."
         }
       }
     }

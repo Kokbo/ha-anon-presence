@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 import logging
 from typing import Any
 
-from homeassistant.components import bluetooth
+from homeassistant.components import bluetooth, persistent_notification
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
@@ -46,9 +46,11 @@ from .const import (
     POLL_INTERVAL,
     PRIVATE_BLE_DEVICE_DOMAIN,
     PUBLISH_INTERVAL,
+    TITLE,
 )
 from .engine import (
     EngineConfig,
+    Explanation,
     KnownDevices,
     PresenceEngine,
     Snapshot,
@@ -56,6 +58,7 @@ from .engine import (
     median,
     parse_irk,
 )
+from .explain import MAX_LISTED, Context, describe, markdown, ordered
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,13 +95,19 @@ def uses_private_ble_device(options: Mapping[str, Any]) -> bool:
 
 
 @callback
-def private_ble_device_irks(hass: HomeAssistant) -> frozenset[bytes]:
-    """Return the IRKs of all Private BLE Device entries."""
-    irks: set[bytes] = set()
+def private_ble_device_names(hass: HomeAssistant) -> dict[bytes, str]:
+    """Return the title of the Private BLE Device entry of each IRK."""
+    names: dict[bytes, str] = {}
     for entry in hass.config_entries.async_entries(PRIVATE_BLE_DEVICE_DOMAIN):
         if (value := entry.data.get("irk")) and (irk := parse_irk(str(value))):
-            irks.add(irk)
-    return frozenset(irks)
+            names.setdefault(irk, entry.title)
+    return names
+
+
+@callback
+def private_ble_device_irks(hass: HomeAssistant) -> frozenset[bytes]:
+    """Return the IRKs of all Private BLE Device entries."""
+    return frozenset(private_ble_device_names(hass))
 
 
 def _mac_with_offset(mac: str, offset: int) -> str | None:
@@ -234,7 +243,7 @@ class AnonPresenceCoordinator(DataUpdateCoordinator[Snapshot]):
             always_update=False,
         )
         options = entry.options
-        own_irks = [
+        self._own_irks = [
             irk for value in options.get(CONF_IRKS, []) if (irk := parse_irk(value))
         ]
         self._pbd_irks = (
@@ -242,9 +251,9 @@ class AnonPresenceCoordinator(DataUpdateCoordinator[Snapshot]):
             if uses_private_ble_device(options)
             else frozenset()
         )
-        self.engine = PresenceEngine(
-            engine_config(options), irks=[*own_irks, *sorted(self._pbd_irks)]
-        )
+        # Deduplicated here, so the engine numbers the keys the same way.
+        self._irks = list(dict.fromkeys([*self._own_irks, *sorted(self._pbd_irks)]))
+        self.engine = PresenceEngine(engine_config(options), irks=self._irks)
         self.scanners: dict[str, ScannerInfo] = {}
         self._ha_scanners: list[bluetooth.BaseHaScanner] = []
         self._scanner_sources: frozenset[str] | None = None
@@ -431,6 +440,67 @@ class AnonPresenceCoordinator(DataUpdateCoordinator[Snapshot]):
                     "scanners": "\n".join(f"- {name}" for name in key)
                 },
             )
+
+    # -- explanations ----------------------------------------------------------
+
+    @callback
+    def explain_context(self) -> Context:
+        """Names of proxies, rooms and known keys, for the explanation text."""
+        area_registry = ar.async_get(self.hass)
+        room_names: dict[str, str] = {}
+        for info in self.scanners.values():
+            if info.area_id and (area := area_registry.async_get_area(info.area_id)):
+                room_names[info.area_id] = area.name
+        pbd_names = (
+            private_ble_device_names(self.hass)
+            if uses_private_ble_device(self.config_entry.options)
+            else {}
+        )
+        own: dict[bytes, int] = {}
+        for number, irk in enumerate(self._own_irks, 1):
+            own.setdefault(irk, number)
+        return Context(
+            config=self.engine.config,
+            proxy_names={source: info.name for source, info in self.scanners.items()},
+            proxy_rooms={
+                source: room_names.get(info.area_id) if info.area_id else None
+                for source, info in self.scanners.items()
+            },
+            room_names=room_names,
+            key_labels=[
+                f'the key of Private BLE Device "{pbd_names[irk]}"'
+                if irk in pbd_names
+                else f"key {own.get(irk, '?')} in the options"
+                for irk in self._irks
+            ],
+        )
+
+    @callback
+    def describe_devices(self, devices: tuple[Explanation, ...]) -> dict[str, Any]:
+        """Return the Devices sensor's attributes: at most MAX_LISTED devices."""
+        ctx = self.explain_context()
+        rows = [describe(exp, ctx) for exp in ordered(devices, ctx)[:MAX_LISTED]]
+        return {"devices": rows, "omitted": max(0, len(devices) - MAX_LISTED)}
+
+    @callback
+    def async_explain(self, notify: bool) -> dict[str, Any]:
+        """Explain every device, with signal levels; optionally notify."""
+        ctx = self.explain_context()
+        explanations = self.engine.explain(MONOTONIC_TIME(), with_signals=True)
+        rows = [describe(exp, ctx) for exp in ordered(explanations, ctx)]
+        stats = self.engine.stats()
+        not_listed = {
+            "not_phone_like": stats["ignored_addresses"],
+            "known_ignored": stats["excluded_known_addresses"],
+        }
+        if notify:
+            persistent_notification.async_create(
+                self.hass,
+                markdown(rows, not_listed),
+                title=f"{TITLE}: devices",
+                notification_id=f"{DOMAIN}_devices",
+            )
+        return {"devices": rows, "not_listed": not_listed}
 
     # -- calibration -----------------------------------------------------------
 
