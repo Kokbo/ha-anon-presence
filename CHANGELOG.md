@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.4.0
+
+- Install from the Marketplace, built into Home Assistant 2026.11; HACS
+  still works for older versions.
+- The area sensor is now called *BLE visitors* (its entity ID is unchanged),
+  and a new *BLE household* sensor counts known devices per room.
+- *BLE occupied* stays on for a while after the last device leaves
+  (*Stay occupied for*, 2 minutes by default), so a phone that sleeps or
+  changes its address does not switch the room off.
+- Presence sensors per room: pick a room's mmWave, motion or occupancy
+  sensors (the ones in that room are suggested). The room gets a *combined
+  occupied* sensor, and devices between two rooms settle where someone
+  moves.
+- Rooms without a proxy: the new `learn_room` action records the signal
+  pattern of a room, and devices with that pattern are counted there.
+  `forget_room` forgets it. The patterns hold no addresses.
+- Calibration suggests an offset for the room's own proxies, flags proxies
+  next door that hear it too well, and saves the offsets with `apply: true`.
+- Per proxy: its own minimum RSSI, or ignore it completely.
+- *Count Samsung and Android* can be turned off, for Apple-only households
+  where earbuds and watches cause false counts.
+- Optional room sensor per known device: its room, `unassigned` or `away`.
+- Proxy map: rooms are shaded, learned rooms are drawn, labels keep their
+  size at every zoom, and the card has a visual editor.
+- Experimental, off by default: recognise returning visitors by the
+  fingerprint of their advert, with pseudonyms (*Visitor A*) and a
+  *Returning visitors* sensor. Memory only; read the privacy note in the
+  README before turning it on.
+- The options are now a menu, and the README explains how to combine the
+  sensors with Area Occupancy Detection, Hold & Latch and templates.
+
 ## 0.3.0
 
 - Proxy map: a dashboard card that draws Home Assistant, your Bluetooth

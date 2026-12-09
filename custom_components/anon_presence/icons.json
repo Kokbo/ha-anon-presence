@@ -4,8 +4,21 @@
       "area_devices": {
         "default": "mdi:cellphone-wireless"
       },
+      "area_household": {
+        "default": "mdi:home-account"
+      },
       "devices": {
         "default": "mdi:format-list-bulleted"
+      },
+      "known_room": {
+        "default": "mdi:map-marker-account",
+        "state": {
+          "away": "mdi:map-marker-off",
+          "unassigned": "mdi:map-marker-question"
+        }
+      },
+      "returning": {
+        "default": "mdi:account-reactivate"
       },
       "scanner_heard": {
         "default": "mdi:bluetooth-audio"
@@ -27,6 +40,12 @@
     },
     "explain": {
       "service": "mdi:information-outline"
+    },
+    "forget_room": {
+      "service": "mdi:map-marker-remove"
+    },
+    "learn_room": {
+      "service": "mdi:map-marker-plus"
     }
   }
 }

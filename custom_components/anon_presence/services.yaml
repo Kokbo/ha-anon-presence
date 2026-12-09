@@ -12,9 +12,44 @@ calibrate:
           max: 600
           step: 5
           unit_of_measurement: s
+    apply:
+      default: false
+      selector:
+        boolean:
+    target_rssi:
+      default: -60
+      advanced: true
+      selector:
+        number:
+          min: -90
+          max: -30
+          step: 1
+          unit_of_measurement: dBm
 explain:
   fields:
     notify:
       default: true
       selector:
         boolean:
+learn_room:
+  fields:
+    area:
+      required: true
+      selector:
+        area:
+    duration:
+      default: 30
+      selector:
+        number:
+          min: 10
+          max: 300
+          step: 5
+          unit_of_measurement: s
+    known_device:
+      selector:
+        text:
+forget_room:
+  fields:
+    area:
+      selector:
+        area:

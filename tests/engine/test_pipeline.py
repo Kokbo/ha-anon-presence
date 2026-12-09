@@ -413,6 +413,8 @@ def test_tracks_are_pruned_after_ttl() -> None:
         "excluded_known_addresses": 0,
         "tracks": 0,
         "known_irks": 0,
+        "learned_rooms": 0,
+        "identities": 0,
     }
 
 

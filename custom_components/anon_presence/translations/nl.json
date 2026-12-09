@@ -16,8 +16,11 @@
         "title": "Opties voor Anonymous BLE Presence",
         "menu_options": {
           "settings": "Drempels",
-          "scanners": "Ruimte en RSSI-correctie per proxy",
-          "known_devices": "Bekende apparaten (IRK's)"
+          "occupancy": "Bezetting",
+          "rooms": "Aanwezigheidssensoren per ruimte",
+          "scanners": "Proxy-instellingen",
+          "known_devices": "Bekende apparaten (IRK's)",
+          "experimental": "Experimenteel"
         }
       },
       "settings": {
@@ -26,13 +29,15 @@
           "min_rssi": "Minimale RSSI",
           "switch_db": "Wisselmarge",
           "switch_cycles": "Wisselrondes",
-          "stationary_hours": "Stilstaand na"
+          "stationary_hours": "Stilstaand na",
+          "count_android": "Samsung en Android tellen"
         },
         "data_description": {
           "min_rssi": "Een proxy telt een apparaat alleen als hij het minstens zo sterk hoort (na zijn correctie).",
           "switch_db": "Een apparaat gaat pas naar een andere proxy als die het zoveel sterker hoort.",
           "switch_cycles": "…gedurende zoveel rondes achter elkaar (één ronde per 2 s).",
-          "stationary_hours": "Een apparaat dat zo lang in één ruimte blijft met een stabiel signaal, geldt als achtergelaten en telt niet mee."
+          "stationary_hours": "Een apparaat dat zo lang in één ruimte blijft met een stabiel signaal, geldt als achtergelaten en telt niet mee.",
+          "count_android": "Samsung- en Google Fast Pair-advertenties komen ook van oordopjes, horloges en tags. Zet dit uit om alleen Apple-apparaten te tellen."
         }
       },
       "scanners": {
@@ -46,11 +51,15 @@
         "description": "Proxy: {scanner}\nRuimte van het apparaat: {detected_area}",
         "data": {
           "area": "Andere ruimte",
-          "offset": "RSSI-correctie"
+          "offset": "RSSI-correctie",
+          "min_rssi": "Eigen minimale RSSI",
+          "ignore": "Deze proxy negeren"
         },
         "data_description": {
           "area": "Laat leeg om de ruimte van het apparaat van de proxy te gebruiken.",
-          "offset": "Wordt opgeteld bij elke RSSI die deze proxy meldt. Gebruik de actie kalibreren om een waarde te vinden."
+          "offset": "Wordt opgeteld bij elke RSSI van deze proxy. De actie kalibreren kan een waarde voorstellen en toepassen.",
+          "min_rssi": "Laat leeg om het algemene minimum te gebruiken. Verhoog het voor een proxy die de straat of de buren hoort.",
+          "ignore": "Laat deze proxy helemaal buiten beschouwing."
         }
       },
       "known_devices": {
@@ -59,11 +68,48 @@
         "data": {
           "irks": "Extra identity resolving keys",
           "use_private_ble_device": "De sleutels van Private BLE Device gebruiken",
-          "known_devices_mode": "Bekende apparaten worden"
+          "known_devices_mode": "Bekende apparaten worden",
+          "known_room_sensors": "Ruimtesensor per bekend apparaat"
         },
         "data_description": {
           "use_private_ble_device": "Worden gelezen telkens als deze integratie start; de sleutels worden niet gekopieerd.",
-          "known_devices_mode": "Geteld als huisgenoot: niet meegeteld in de ruimte- en bezoekerstelling, wel getoond in het kenmerk huisgenoten, en ze maken een ruimte nog steeds bezet. Volledig genegeerd: nergens meegeteld."
+          "known_devices_mode": "Geteld als huisgenoot: niet meegeteld in de ruimte- en bezoekerstelling, wel getoond in het kenmerk huisgenoten, en ze maken een ruimte nog steeds bezet. Volledig genegeerd: nergens meegeteld.",
+          "known_room_sensors": "Voegt per bekend apparaat een sensor toe met de ruimte, niet toegewezen of weg. De geschiedenis toont waar dat apparaat was, zoals een persoonstracker."
+        }
+      },
+      "occupancy": {
+        "title": "Bezetting",
+        "data": {
+          "occupied_hold": "Bezet houden gedurende",
+          "motion_window": "Recente aanwezigheid",
+          "presence_bias": "Aanwezigheidsvoorkeur"
+        },
+        "data_description": {
+          "occupied_hold": "Bezettingssensoren blijven zo lang aan nadat het laatste apparaat weg is. Bij 0 gaan ze meteen uit.",
+          "motion_window": "Gecombineerde bezetting: een telefoon telt alleen als een aanwezigheidssensor van de ruimte binnen deze tijd aan was.",
+          "presence_bias": "Zolang de aanwezigheidssensor van een ruimte aan is, tellen de proxy's daar zoveel sterker, zodat apparaten tussen twee ruimtes landen waar iemand beweegt."
+        }
+      },
+      "rooms": {
+        "title": "Aanwezigheidssensoren per ruimte",
+        "description": "Kies een ruimte om de aanwezigheidssensoren in te stellen (mmWave, beweging, bezetting). Een ruimte met aanwezigheidssensoren krijgt een gecombineerde bezettingssensor.\n\nRuimtes met aanwezigheidssensoren nu:\n{configured}",
+        "data": {
+          "area": "Ruimte"
+        }
+      },
+      "room": {
+        "title": "Aanwezigheidssensoren",
+        "description": "Ruimte: {area}\n\nDe sensoren die in deze ruimte gevonden zijn, staan al ingevuld. Maak de lijst leeg om hier geen aanwezigheidssensoren te gebruiken.",
+        "data": {
+          "area_sensors": "Aanwezigheidssensoren"
+        }
+      },
+      "experimental": {
+        "title": "Experimenteel: terugkerende apparaten herkennen",
+        "description": "Geeft bezoekersapparaten een pseudoniem (Visitor A, B, ...) en raadt wanneer er een terugkomt, aan de hand van de grove vingerafdruk van de advertentie en van gegevens die een adreswissel overleven.\n\nDit is onbetrouwbaar: apparaten van hetzelfde model delen een vingerafdruk, dus verschillende mensen kunnen één pseudoniem krijgen en één persoon meerdere. Er wordt niets opgeslagen: pseudoniemen staan in het geheugen en worden na de tijd hieronder of bij een herstart vergeten.\n\nApparaten van anderen herkennen gaat verder dan ze tellen. Het kan je verantwoordelijk maken voor hun persoonsgegevens (bijvoorbeeld onder de AVG), zeker als je proxy's buiten je woning reiken. Zet dit alleen aan als dat mag, en vertel het de mensen om wie het gaat.",
+        "data": {
+          "recognize_returning": "Terugkerende apparaten herkennen",
+          "recognition_hours": "Vertrokken apparaten onthouden gedurende"
         }
       }
     },
@@ -77,7 +123,7 @@
   "entity": {
     "sensor": {
       "area_devices": {
-        "name": "{area} BLE-apparaten",
+        "name": "{area} BLE-bezoekers",
         "state_attributes": {
           "apple": {
             "name": "Apple"
@@ -118,11 +164,28 @@
       },
       "scanner_heard": {
         "name": "{scanner} gehoord"
+      },
+      "area_household": {
+        "name": "{area} BLE-huishouden"
+      },
+      "known_room": {
+        "name": "{device} ruimte",
+        "state_attributes": {
+          "area_id": {
+            "name": "Ruimte-ID"
+          }
+        }
+      },
+      "returning": {
+        "name": "Terugkerende bezoekers"
       }
     },
     "binary_sensor": {
       "area_occupied": {
         "name": "{area} BLE bezet"
+      },
+      "area_combined": {
+        "name": "{area} gecombineerd bezet"
       }
     }
   },
@@ -132,6 +195,12 @@
     },
     "not_loaded": {
       "message": "Anonymous BLE Presence is niet geladen."
+    },
+    "unknown_area": {
+      "message": "Er is geen ruimte {area}."
+    },
+    "unknown_known_device": {
+      "message": "Er is geen bekend apparaat met de naam {name}."
     }
   },
   "issues": {
@@ -143,7 +212,7 @@
   "services": {
     "calibrate": {
       "name": "Kalibreren",
-      "description": "Sta met je telefoon in een ruimte. Na de opgegeven duur krijg je per proxy de mediane RSSI van het sterkste bewegende apparaat in die ruimte, om de RSSI-correcties in te stellen.",
+      "description": "Ga met je telefoon in een ruimte staan. Geeft na de duur per proxy de mediane RSSI van het sterkste bewegende apparaat in die ruimte, met een voorgestelde offset voor de eigen proxy's van de ruimte.",
       "fields": {
         "area": {
           "name": "Ruimte",
@@ -152,6 +221,14 @@
         "duration": {
           "name": "Duur",
           "description": "Hoe lang er metingen verzameld worden."
+        },
+        "apply": {
+          "name": "Toepassen",
+          "description": "Sla de voorgestelde offsets van de eigen proxy's van de ruimte op. De integratie herlaadt."
+        },
+        "target_rssi": {
+          "name": "Doel-RSSI",
+          "description": "Het niveau dat de eigen proxy's van de ruimte moeten meten met de telefoon op 1 à 2 m."
         }
       }
     },
@@ -162,6 +239,34 @@
         "notify": {
           "name": "Melding",
           "description": "Toon de lijst ook als melding."
+        }
+      }
+    },
+    "learn_room": {
+      "name": "Ruimte leren",
+      "description": "Ga met je telefoon in een ruimte staan. Legt de signaalsterkte vast die elke proxy hoort, zodat apparaten met hetzelfde patroon in die ruimte komen, ook als die geen eigen proxy heeft.",
+      "fields": {
+        "area": {
+          "name": "Ruimte",
+          "description": "De ruimte waar je staat."
+        },
+        "duration": {
+          "name": "Duur",
+          "description": "Hoe lang vastleggen. Loop langzaam door de ruimte."
+        },
+        "known_device": {
+          "name": "Bekend apparaat",
+          "description": "Leg dit bekende apparaat vast (de naam in Private BLE Device, of Known device N). Laat leeg om het sterkste bewegende apparaat te gebruiken."
+        }
+      }
+    },
+    "forget_room": {
+      "name": "Ruimte vergeten",
+      "description": "Vergeet de geleerde signaalpatronen van een ruimte, of van alle ruimtes.",
+      "fields": {
+        "area": {
+          "name": "Ruimte",
+          "description": "Laat leeg om alle ruimtes te vergeten."
         }
       }
     }

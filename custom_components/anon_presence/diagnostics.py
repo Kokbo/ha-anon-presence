@@ -53,10 +53,15 @@ async def async_get_config_entry_diagnostics(
                 "area": info.area_id,
                 "detected_area": info.detected_area_id,
                 "offset": info.offset,
+                "min_rssi": info.min_rssi,
+                "ignored": info.ignored,
                 "heard": snapshot.heard.get(info.source) if snapshot else None,
             }
             for info in coordinator.scanners.values()
         ],
+        "learned_rooms": {
+            area: len(patterns) for area, patterns in coordinator.room_patterns.items()
+        },
         "counts": {
             "total": snapshot.total,
             "visitors": snapshot.visitors,

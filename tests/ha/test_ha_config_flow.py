@@ -8,16 +8,29 @@ from unittest.mock import patch
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import (
+    area_registry as ar,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.anon_presence.config_flow import DEFAULT_OPTIONS
 from custom_components.anon_presence.const import (
     CONF_AREA,
+    CONF_AREA_SENSORS,
+    CONF_COUNT_ANDROID,
+    CONF_IGNORE,
     CONF_IRKS,
     CONF_KNOWN_DEVICES_MODE,
+    CONF_KNOWN_ROOM_SENSORS,
     CONF_MIN_RSSI,
+    CONF_MOTION_WINDOW,
+    CONF_OCCUPIED_HOLD,
     CONF_OFFSET,
+    CONF_PRESENCE_BIAS,
+    CONF_RECOGNITION_HOURS,
+    CONF_RECOGNIZE,
     CONF_SCANNER,
     CONF_SCANNERS,
     CONF_STATIONARY_HOURS,
@@ -27,7 +40,7 @@ from custom_components.anon_presence.const import (
     DOMAIN,
     ISSUE_SCANNERS_WITHOUT_AREA,
 )
-from custom_components.anon_presence.engine import KnownDevices
+from custom_components.anon_presence.engine import APPLE_ONLY_RULES, KnownDevices
 
 from .conftest import SPEC_IRK, Proxies
 
@@ -76,7 +89,14 @@ async def test_single_instance(hass: HomeAssistant, entry: MockConfigEntry) -> N
 async def _open(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["settings", "scanners", "known_devices"]
+    assert result["menu_options"] == [
+        "settings",
+        "occupancy",
+        "rooms",
+        "scanners",
+        "known_devices",
+        "experimental",
+    ]
     return await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": step}
     )
@@ -92,15 +112,100 @@ async def test_options_settings(hass: HomeAssistant, entry: MockConfigEntry) -> 
             CONF_SWITCH_DB: 5.5,
             CONF_SWITCH_CYCLES: 4,
             CONF_STATIONARY_HOURS: 2,
+            CONF_COUNT_ANDROID: False,
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()  # reload
     assert entry.options[CONF_MIN_RSSI] == -80
     assert entry.options[CONF_SWITCH_CYCLES] == 4
-    config = entry.runtime_data.engine.config
+    assert entry.options[CONF_COUNT_ANDROID] is False
+    engine = entry.runtime_data.engine
+    config = engine.config
     assert (config.min_rssi, config.switch_db, config.switch_cycles) == (-80, 5.5, 4)
     assert config.stationary_hours == 2
+    assert engine._rules is APPLE_ONLY_RULES
+
+
+async def test_options_occupancy(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    result = await _open(hass, entry, "occupancy")
+    assert result["step_id"] == "occupancy"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_OCCUPIED_HOLD: 300, CONF_MOTION_WINDOW: 5, CONF_PRESENCE_BIAS: 2.5},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    assert coordinator.occupied_hold == 300
+    assert coordinator.motion_window == 300
+    assert coordinator.engine.config.presence_bias_db == 2.5
+
+
+async def test_options_room_presence_sensors(
+    hass: HomeAssistant, proxies: Proxies, entry: MockConfigEntry
+) -> None:
+    area_registry = ar.async_get(hass)
+    living = area_registry.async_get_area_by_name("Living Room")
+    assert living is not None
+    registry = er.async_get(hass)
+    radar = registry.async_get_or_create(
+        "binary_sensor",
+        "esphome",
+        "radar",
+        suggested_object_id="living_radar",
+        original_device_class="occupancy",
+    )
+    registry.async_update_entity(radar.entity_id, area_id=living.id)
+    registry.async_get_or_create(
+        "binary_sensor", "esphome", "door", suggested_object_id="living_door"
+    )
+
+    result = await _open(hass, entry, "rooms")
+    assert result["step_id"] == "rooms"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_AREA: living.id}
+    )
+    assert result["step_id"] == "room"
+    assert result["description_placeholders"]["area"] == "Living Room"
+    suggested = result["data_schema"].schema
+    key = next(k for k in suggested if k == CONF_AREA_SENSORS)
+    assert key.description["suggested_value"] == [radar.entity_id]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_AREA_SENSORS: [radar.entity_id]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_AREA_SENSORS] == {living.id: [radar.entity_id]}
+    assert entry.runtime_data.area_sensors == {living.id: [radar.entity_id]}
+
+    # An empty list removes the room again.
+    result = await _open(hass, entry, "rooms")
+    assert "Living Room: 1" in result["description_placeholders"]["configured"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_AREA: living.id}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_AREA_SENSORS: []}
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_AREA_SENSORS] == {}
+
+
+async def test_options_experimental(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    result = await _open(hass, entry, "experimental")
+    assert result["step_id"] == "experimental"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_RECOGNIZE: True, CONF_RECOGNITION_HOURS: 12}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    config = entry.runtime_data.engine.config
+    assert config.recognize is True
+    assert config.recognition_hours == 12
 
 
 async def test_options_scanner_area_and_offset(
@@ -135,6 +240,41 @@ async def test_options_scanner_area_and_offset(
     assert (
         issue is None or "attic-proxy" not in issue.translation_placeholders["scanners"]
     )
+
+    # Its own minimum RSSI, and ignoring a proxy.
+    result = await _open(hass, entry, "scanners")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SCANNER: proxies.living.source}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_OFFSET: 0, CONF_MIN_RSSI: -70, CONF_IGNORE: False}
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_SCANNERS][proxies.living.source] == {CONF_MIN_RSSI: -70}
+    coordinator = entry.runtime_data
+    assert coordinator.engine.min_rssi_for(proxies.living.source) == -70
+    result = await _open(hass, entry, "scanners")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SCANNER: proxies.living.source}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_OFFSET: 0, CONF_IGNORE: True}
+    )
+    await hass.async_block_till_done()
+    assert entry.options[CONF_SCANNERS][proxies.living.source] == {CONF_IGNORE: True}
+    coordinator = entry.runtime_data
+    await coordinator.async_refresh()
+    assert coordinator.scanners[proxies.living.source].ignored
+    assert proxies.living.source not in coordinator.engine._scanner_areas
+    assert all(s.source != proxies.living.source for s in coordinator._ha_scanners)
+    result = await _open(hass, entry, "scanners")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SCANNER: proxies.living.source}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_OFFSET: 0}
+    )
+    await hass.async_block_till_done()
 
     # Clearing both removes the override again.
     result = await _open(hass, entry, "scanners")
@@ -179,6 +319,7 @@ async def test_options_known_devices(
     await hass.async_block_till_done()
     assert entry.options[CONF_IRKS] == [SPEC_IRK.hex(), other.hex()]
     assert entry.options[CONF_USE_PRIVATE_BLE_DEVICE] is False
+    assert entry.options[CONF_KNOWN_ROOM_SENSORS] is False
     engine = entry.runtime_data.engine
     assert engine.config.known_devices is KnownDevices.IGNORE
     assert engine.stats()["known_irks"] == 2

@@ -7,8 +7,10 @@ with counts. The steps, in the order one poll runs them:
 1. collect   read the adverts every scanner (proxy) holds, keep fresh ones
 2. classify  keep phone-like resolvable private addresses (table-driven rules)
 3. smooth    median RSSI per (address, scanner), plus a per-scanner offset
-4. assign    nearest scanner with incumbent/challenger hysteresis
-5. link      carry a track across an address rotation
+4. assign    nearest scanner with incumbent/challenger hysteresis, or a
+             learned room pattern; areas with presence get a small bias
+5. link      carry a track across an address rotation (and, experimental,
+             recognise a visitor device that comes back)
 6. exclude   known devices (IRK: household, or ignored) and stationary tracks
 7. snapshot  counts per area
 
@@ -22,7 +24,14 @@ from __future__ import annotations
 import base64
 import binascii
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from enum import StrEnum
 import math
@@ -47,6 +56,14 @@ _APPLE_PHONE_TYPES: Final = frozenset({APPLE_NEARBY_INFO, APPLE_HANDOFF})
 _APPLE_IGNORED_TYPES: Final = frozenset({APPLE_PROXIMITY_PAIRING, APPLE_FIND_MY})
 
 _MINUTE: Final = 60.0
+
+FLOOR_RSSI: Final = -100.0
+"""Stands in for 'not heard' when comparing signal patterns."""
+LEARNED_MAX_DISTANCE: Final = 8.0
+"""A learned room matches only within this RMS distance (dB)."""
+LEARNED_MARGIN: Final = 2.0
+"""...and only when the next room is at least this much farther (dB)."""
+MAX_PATTERNS_PER_ROOM: Final = 40
 
 
 class KnownDevices(StrEnum):
@@ -158,6 +175,11 @@ CLASSIFICATION_RULES: tuple[ClassificationRule, ...] = (
 """Evaluated in order; the first rule that returns a category or IGNORE wins.
 Adverts that no rule decides are ignored."""
 
+APPLE_ONLY_RULES: tuple[ClassificationRule, ...] = tuple(
+    rule for rule in CLASSIFICATION_RULES if rule.name in {"microsoft", "apple"}
+)
+"""The rules without Samsung and Fast Pair, which also match earbuds and tags."""
+
 
 def classify(
     manufacturer_data: Mapping[int, bytes],
@@ -179,6 +201,62 @@ def classify(
             return None
         return decision
     return None
+
+
+type Fingerprint = tuple[Any, ...]
+
+
+def fingerprint(
+    category: Category,
+    manufacturer_data: Mapping[int, bytes],
+    service_data: Mapping[str, bytes],
+) -> Fingerprint | None:
+    """Return a coarse, class-level signature of a phone-like advert.
+
+    Experimental. It is what ESPresense calls a fingerprint: the layout and
+    the slow-changing flag bytes of the advert. Many devices of one model
+    share a fingerprint, and one device can change it (Wi-Fi off, an update),
+    so it can only suggest that a device came back, never prove it.
+    """
+    if category is Category.APPLE:
+        payload = manufacturer_data.get(APPLE_COMPANY_ID, b"")
+        for block_type, data in iter_apple_blocks(payload):
+            if block_type == APPLE_NEARBY_INFO:
+                status = data[0] >> 4 if data else None
+                flags = data[1] if len(data) > 1 else None
+                return ("apple", len(data), status, flags)
+        return ("apple", "handoff")
+    if category is Category.SAMSUNG:
+        payload = manufacturer_data.get(SAMSUNG_COMPANY_ID, b"")
+        return ("samsung", len(payload), payload[0] if payload else None)
+    if category is Category.ANDROID:
+        payload = service_data.get(FAST_PAIR_SERVICE_UUID, b"")
+        return ("android", len(payload), payload[0] if payload else None)
+    return None
+
+
+def phone_payload(
+    category: Category,
+    manufacturer_data: Mapping[int, bytes],
+    service_data: Mapping[str, bytes],
+) -> bytes | None:
+    """Return the raw phone payload, to spot one carried across a rotation."""
+    if category is Category.APPLE:
+        return manufacturer_data.get(APPLE_COMPANY_ID)
+    if category is Category.SAMSUNG:
+        return manufacturer_data.get(SAMSUNG_COMPANY_ID)
+    if category is Category.ANDROID:
+        return service_data.get(FAST_PAIR_SERVICE_UUID)
+    return None
+
+
+def identity_label(number: int) -> str:
+    """Return the pseudonym of identity 1, 2, ...: A, B, ..., Z, AA, AB, ..."""
+    letters = ""
+    while number > 0:
+        number, rest = divmod(number - 1, 26)
+        letters = chr(ord("A") + rest) + letters
+    return letters
 
 
 def is_resolvable_private(address: str) -> bool:
@@ -343,6 +421,12 @@ class EngineConfig:
     track_ttl: float = 60.0
     poll_overlap: float = 3.0
     known_devices: KnownDevices = KnownDevices.HOUSEHOLD
+    presence_bias_db: float = 0.0
+    recognize: bool = False
+    """Experimental: recognise visitor devices across absences."""
+    recognition_hours: float = 24.0
+    carry_over_window: float = 60.0
+    """Experimental: how long after going quiet a payload can bridge a rotation."""
 
     @property
     def pending_grace(self) -> float:
@@ -386,6 +470,8 @@ class RoomReason(StrEnum):
     """Scanners with an area hear it, but all below min_rssi."""
     NO_AREA_SCANNER = "no_area_scanner"
     """Only scanners without an area hear it."""
+    LEARNED = "learned"
+    """Its signals match a learned room pattern."""
     QUIET = "quiet"
     """Not heard for disappear_after seconds: it keeps its last area."""
 
@@ -409,8 +495,20 @@ class Explanation:
     scanner: str | None
     room_reason: RoomReason
     known_key: int | None = None
+    identity: int | None = None
+    """Experimental: the pseudonym number of a recognised visitor device."""
+    visits: int = 0
     signals: tuple[tuple[str, float], ...] = ()
     seen_ago: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class KnownRoom:
+    """Where a known device (by key index) is: its area, or None."""
+
+    key: int
+    present: bool
+    area: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -423,6 +521,9 @@ class Snapshot:
     unassigned: int
     heard: dict[str, int]
     devices: tuple[Explanation, ...] = ()
+    known: tuple[KnownRoom, ...] = ()
+    returning: int = 0
+    """Experimental: present visitors recognised from an earlier visit."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -436,6 +537,7 @@ class TrackView:
     track_id: int
     category: Category
     household: bool
+    known_key: int | None
     stationary: bool
     present: bool
     area: str | None
@@ -478,10 +580,22 @@ class _Track:
     minute_start: float = 0.0
     minute_samples: list[float] = field(default_factory=list)
     minute_medians: deque[float] = field(default_factory=deque)
+    identity: _Identity | None = None
 
     @property
     def household(self) -> bool:
         return self.irk is not None
+
+
+@dataclass(slots=True, eq=False)
+class _Identity:
+    """Experimental: a pseudonymous visitor device, remembered across visits."""
+
+    number: int
+    fingerprint: Fingerprint
+    visits: int
+    last_seen: float
+    departed: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -499,6 +613,12 @@ class _Address:
     area: str | None = None
     best_rssi: float | None = None
     track: _Track | None = None
+    learned: str | None = None
+    learned_candidate: str | None = None
+    learned_streak: int = 0
+    fingerprint: Fingerprint | None = None
+    first_payload: bytes | None = None
+    payload: bytes | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +642,7 @@ class PresenceEngine:
         self._rules = rules
         self._scanner_areas: dict[str, str] = {}
         self._scanner_offsets: dict[str, float] = {}
+        self._scanner_min_rssi: dict[str, float] = {}
         self._addresses: dict[str, _Address] = {}
         self._ignored: dict[str, _Ignored] = {}
         self._excluded: dict[str, float] = {}
@@ -529,6 +650,10 @@ class PresenceEngine:
         self._tracks: dict[int, _Track] = {}
         self._household: dict[int, _Track] = {}
         self._next_track_id = 1
+        self._active_areas: frozenset[str] = frozenset()
+        self._centroids: dict[str, dict[str, float]] = {}
+        self._identities: dict[int, _Identity] = {}
+        self._next_identity = 1
         self._last_poll: float | None = None
         self._poll_count = 0
         self._heard: dict[str, int] = {}
@@ -539,15 +664,63 @@ class PresenceEngine:
         self,
         areas: Mapping[str, str | None],
         offsets: Mapping[str, float] | None = None,
+        min_rssi: Mapping[str, float] | None = None,
     ) -> None:
-        """Set each scanner's area (None = no area) and RSSI offset in dB."""
+        """Set each scanner's area, RSSI offset and own minimum RSSI.
+
+        An area of None means no area. A scanner without its own minimum
+        RSSI uses the global one.
+        """
         self._scanner_areas = {src: area for src, area in areas.items() if area}
         self._scanner_offsets = dict(offsets or {})
+        self._scanner_min_rssi = dict(min_rssi or {})
+
+    def min_rssi_for(self, source: str | None) -> float:
+        """Return the minimum RSSI that applies to a scanner."""
+        if source is None:
+            return self.config.min_rssi
+        return self._scanner_min_rssi.get(source, self.config.min_rssi)
 
     @property
     def areas(self) -> set[str]:
-        """Areas that have at least one scanner."""
-        return set(self._scanner_areas.values())
+        """Areas that have a scanner or a learned room pattern."""
+        return set(self._scanner_areas.values()) | self._centroids.keys()
+
+    def set_active_areas(self, areas: Collection[str]) -> None:
+        """Set the areas where a presence sensor (mmWave, motion) is on.
+
+        Their scanners count `presence_bias_db` stronger when the engine
+        picks the nearest scanner, so a device between two rooms settles in
+        the one where someone is moving.
+        """
+        self._active_areas = frozenset(areas)
+
+    def set_room_patterns(
+        self, patterns: Mapping[str, Sequence[Mapping[str, float]]]
+    ) -> None:
+        """Set the learned signal patterns per area (raw dBm per scanner).
+
+        Each area's patterns are averaged into one centroid; a scanner a
+        pattern lacks counts as FLOOR_RSSI.
+        """
+        centroids: dict[str, dict[str, float]] = {}
+        for area, rows in patterns.items():
+            if not rows:
+                continue
+            sources = {source for row in rows for source in row}
+            centroids[area] = {
+                source: sum(row.get(source, FLOOR_RSSI) for row in rows) / len(rows)
+                for source in sources
+            }
+        self._centroids = centroids
+        for state in self._addresses.values():
+            state.learned = state.learned_candidate = None
+            state.learned_streak = 0
+
+    @property
+    def learned_areas(self) -> set[str]:
+        """Areas that have a learned room pattern."""
+        return set(self._centroids)
 
     # -- step 1: collect ---------------------------------------------------
 
@@ -582,6 +755,7 @@ class PresenceEngine:
         self._last_poll = now
         self._poll_count += 1
         addresses = self._addresses
+        recognize = cfg.recognize
         heard: dict[str, int] = {}
 
         for scanner in scanners:
@@ -606,6 +780,10 @@ class PresenceEngine:
                     if state is None:
                         continue
                 count += 1
+                if recognize and state.first_payload is not None:
+                    state.payload = phone_payload(
+                        state.category, adv.manufacturer_data, adv.service_data
+                    )
                 readings = state.readings.get(source)
                 if readings is None:
                     readings = state.readings[source] = deque()
@@ -661,6 +839,11 @@ class PresenceEngine:
         self._ignored.pop(address, None)
         first_seen = min(stamp, self._first_heard.pop(address, stamp))
         state = _Address(address, category or Category.OTHER, irk, first_seen, stamp)
+        if self.config.recognize and category is not None and irk is None:
+            state.fingerprint = fingerprint(category, manufacturer_data, service_data)
+            state.first_payload = state.payload = phone_payload(
+                category, manufacturer_data, service_data
+            )
         self._addresses[address] = state
         return state
 
@@ -702,11 +885,19 @@ class PresenceEngine:
         """Pick the nearest scanner, with incumbent/challenger hysteresis."""
         cfg = self.config
         areas = self._scanner_areas
+        minimums = self._scanner_min_rssi
         qualifying = {
             source: rssi
             for source, rssi in state.smoothed.items()
-            if rssi >= cfg.min_rssi and source in areas
+            if source in areas and rssi >= minimums.get(source, cfg.min_rssi)
         }
+        if self._active_areas and cfg.presence_bias_db:
+            active = self._active_areas
+            bias = cfg.presence_bias_db
+            qualifying = {
+                source: rssi + bias if areas[source] in active else rssi
+                for source, rssi in qualifying.items()
+            }
         incumbent = state.incumbent
         if not qualifying:
             incumbent = None
@@ -740,6 +931,49 @@ class PresenceEngine:
         else:
             state.area = None
             state.best_rssi = max(state.smoothed.values(), default=None)
+        if self._centroids:
+            self._apply_learned(state)
+
+    def _apply_learned(self, state: _Address) -> None:
+        """Let a confident learned-room match override the nearest scanner."""
+        candidate = self._match_learned(state.raw)
+        if candidate != state.learned:
+            if candidate == state.learned_candidate:
+                state.learned_streak += 1
+            else:
+                state.learned_candidate = candidate
+                state.learned_streak = 1
+            if (
+                state.learned is None
+                or state.learned_streak >= self.config.switch_cycles
+            ):
+                state.learned = candidate
+                state.learned_streak = 0
+        else:
+            state.learned_candidate = None
+            state.learned_streak = 0
+        if state.learned is not None:
+            state.area = state.learned
+
+    def _match_learned(self, raw: Mapping[str, float]) -> str | None:
+        """Return the learned area whose centroid is clearly nearest, if any."""
+        if not raw:
+            return None
+        distances: list[tuple[float, str]] = []
+        for area, centroid in self._centroids.items():
+            sources = centroid.keys() | raw.keys()
+            total = 0.0
+            for source in sources:
+                diff = raw.get(source, FLOOR_RSSI) - centroid.get(source, FLOOR_RSSI)
+                total += diff * diff
+            distances.append((math.sqrt(total / len(sources)), area))
+        distances.sort()
+        best, area = distances[0]
+        if best > LEARNED_MAX_DISTANCE:
+            return None
+        if len(distances) > 1 and distances[1][0] - best < LEARNED_MARGIN:
+            return None
+        return area
 
     def _new_track(self, state: _Address, now: float) -> _Track:
         track = _Track(
@@ -817,9 +1051,65 @@ class PresenceEngine:
             state.track = track
             track.current = state
 
+        if cfg.recognize:
+            self._link_carry_over(now, anonymous)
+
         for state in anonymous:
             if state.track is None and now - state.first_seen > cfg.pending_grace:
-                self._new_track(state, now)
+                track = self._new_track(state, now)
+                if cfg.recognize:
+                    self._recognize(track, state, now)
+
+    def _link_carry_over(self, now: float, anonymous: list[_Address]) -> None:
+        """Experimental: link a rotation by a payload the new address carries over.
+
+        Phones do not always change their advert payload at the same moment
+        as their address. A new address that starts with exactly the payload
+        a quiet track's address last sent is taken to be that device, even
+        after a gap that is too long for the timing match.
+        """
+        cfg = self.config
+        for state in anonymous:
+            if state.track is not None or not state.first_payload:
+                continue
+            for track in self._tracks.values():
+                current = track.current
+                if (
+                    track.household
+                    or track.category is not state.category
+                    or current.payload != state.first_payload
+                    or now - current.last_seen <= cfg.disappear_after
+                    or state.first_seen - current.last_seen > cfg.carry_over_window
+                ):
+                    continue
+                state.track = track
+                track.current = state
+                break
+
+    def _recognize(self, track: _Track, state: _Address, now: float) -> None:
+        """Experimental: give a new visitor track a pseudonymous identity.
+
+        A departed identity with the same fingerprint is taken to have come
+        back, but only when exactly one matches; otherwise it is a new one.
+        """
+        fp = state.fingerprint
+        if fp is None:
+            return
+        candidates = [
+            identity
+            for identity in self._identities.values()
+            if identity.departed and identity.fingerprint == fp
+        ]
+        if len(candidates) == 1:
+            identity = candidates[0]
+            identity.visits += 1
+            identity.departed = False
+        else:
+            identity = _Identity(self._next_identity, fp, 1, now)
+            self._identities[identity.number] = identity
+            self._next_identity += 1
+        identity.last_seen = now
+        track.identity = identity
 
     def _refresh_tracks(self, now: float) -> None:
         """Update last_seen, area and the stationary flag of every track."""
@@ -877,6 +1167,17 @@ class PresenceEngine:
             track = self._tracks.pop(track_id)
             if track.irk is not None:
                 self._household.pop(track.irk, None)
+            if track.identity is not None:
+                track.identity.departed = True
+                track.identity.last_seen = track.last_seen
+        if self._identities and self._poll_count % 5 == 0:
+            forget_before = now - self.config.recognition_hours * 3600
+            for number in [
+                n
+                for n, identity in self._identities.items()
+                if identity.departed and identity.last_seen < forget_before
+            ]:
+                del self._identities[number]
         if self._poll_count % 5 == 0:
             for address in [
                 a for a, entry in self._ignored.items() if entry.last_seen < ttl_before
@@ -903,7 +1204,7 @@ class PresenceEngine:
         counters: dict[str, dict[str, int]] = {
             area: dict.fromkeys(AreaCounts.__slots__, 0) for area in self.areas
         }
-        total = visitors = unassigned = 0
+        total = visitors = unassigned = returning = 0
         for track in self._tracks.values():
             if now - track.last_seen > cfg.max_reading_age:
                 continue
@@ -920,6 +1221,8 @@ class PresenceEngine:
                     bucket["household"] += 1
                 continue
             visitors += 1
+            if track.identity is not None and track.identity.visits > 1:
+                returning += 1
             if bucket is not None:
                 bucket["devices"] += 1
                 bucket[track.category.value] += 1
@@ -930,6 +1233,20 @@ class PresenceEngine:
             unassigned=unassigned,
             heard=dict(self._heard),
             devices=tuple(self.explain(now)),
+            known=self.known_rooms(now),
+            returning=returning,
+        )
+
+    def known_rooms(self, now: float) -> tuple[KnownRoom, ...]:
+        """Where each known device that has a track is, by key index."""
+        max_age = self.config.max_reading_age
+        return tuple(
+            KnownRoom(
+                key=irk,
+                present=now - track.last_seen <= max_age,
+                area=track.area,
+            )
+            for irk, track in sorted(self._household.items())
         )
 
     def explain(self, now: float, *, with_signals: bool = False) -> list[Explanation]:
@@ -960,6 +1277,7 @@ class PresenceEngine:
                     area=track.area,
                     known_key=track.irk,
                     last_seen=track.last_seen,
+                    identity=track.identity,
                 )
             )
         for state in self._addresses.values():
@@ -991,10 +1309,14 @@ class PresenceEngine:
         area: str | None,
         known_key: int | None,
         last_seen: float,
+        identity: _Identity | None = None,
     ) -> Explanation:
         smoothed = state.smoothed
         if now - state.last_seen > self.config.disappear_after or not smoothed:
             reason, scanner = RoomReason.QUIET, state.incumbent
+        elif state.learned is not None:
+            reason = RoomReason.LEARNED
+            scanner = state.incumbent or max(smoothed, key=smoothed.__getitem__)
         elif state.incumbent is not None:
             reason, scanner = RoomReason.NEAREST, state.incumbent
         elif in_area := [s for s in smoothed if s in self._scanner_areas]:
@@ -1003,9 +1325,19 @@ class PresenceEngine:
         else:
             reason = RoomReason.NO_AREA_SCANNER
             scanner = max(smoothed, key=smoothed.__getitem__)
+        number = identity.number if identity is not None else None
+        visits = identity.visits if identity is not None else 0
         if not with_signals:
             return Explanation(
-                track_id, category, status, area, scanner, reason, known_key
+                track_id,
+                category,
+                status,
+                area,
+                scanner,
+                reason,
+                known_key,
+                identity=number,
+                visits=visits,
             )
         return Explanation(
             track_id,
@@ -1015,6 +1347,8 @@ class PresenceEngine:
             scanner,
             reason,
             known_key,
+            identity=number,
+            visits=visits,
             signals=tuple(
                 sorted(smoothed.items(), key=lambda item: item[1], reverse=True)
             ),
@@ -1029,6 +1363,7 @@ class PresenceEngine:
                 track_id=track.track_id,
                 category=track.category,
                 household=track.household,
+                known_key=track.irk,
                 stationary=track.stationary,
                 present=now - track.last_seen <= cfg.max_reading_age,
                 area=track.area,
@@ -1053,4 +1388,6 @@ class PresenceEngine:
             "excluded_known_addresses": len(self._excluded),
             "tracks": len(self._tracks),
             "known_irks": len(self._resolver),
+            "learned_rooms": len(self._centroids),
+            "identities": len(self._identities),
         }

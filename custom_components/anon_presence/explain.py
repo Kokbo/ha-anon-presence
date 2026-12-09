@@ -8,10 +8,17 @@ The text is English only.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Final
 
-from .engine import Category, EngineConfig, Explanation, RoomReason, Status
+from .engine import (
+    Category,
+    EngineConfig,
+    Explanation,
+    RoomReason,
+    Status,
+    identity_label,
+)
 
 MAX_LISTED: Final = 50
 """Devices the sensor attribute and the notification show at most."""
@@ -41,10 +48,10 @@ _TYPE_NAMES: Final = {
 }
 
 LEGEND: Final = (
-    "**visitor**: counted in its room's *BLE devices* and *BLE occupied*, "
+    "**visitor**: counted in its room's *BLE visitors* and *BLE occupied*, "
     "in *Visitors* and in *Total*. "
-    "**household**: counted in its room's *BLE occupied* (and the *household* "
-    "attribute of *BLE devices*) and in *Total*. "
+    "**household**: counted in its room's *BLE household* and *BLE occupied*, "
+    "and in *Total*. "
     "Without a room, both count in *Unassigned* instead of a room. "
     "**waiting**, **stationary** and **left** are not counted."
 )
@@ -63,6 +70,8 @@ class Context:
     """Area ID -> area name."""
     key_labels: Sequence[str]
     """Known key index (as the engine numbers them) -> where the key is from."""
+    proxy_min_rssi: Mapping[str, float] = field(default_factory=dict)
+    """Scanner source -> its own minimum RSSI, where it has one."""
 
     def proxy(self, source: str | None) -> str | None:
         """Return the proxy's name."""
@@ -81,6 +90,12 @@ class Context:
         if index is not None and 0 <= index < len(self.key_labels):
             return self.key_labels[index]
         return "a known key"
+
+    def min_rssi(self, source: str | None) -> float:
+        """Return the minimum RSSI that applies to a proxy."""
+        if source is None:
+            return self.config.min_rssi
+        return self.proxy_min_rssi.get(source, self.config.min_rssi)
 
 
 def ordered(explanations: Iterable[Explanation], ctx: Context) -> list[Explanation]:
@@ -101,13 +116,13 @@ def counted_in(status: Status, room: str | None) -> list[str]:
     if status is Status.VISITOR:
         if room is None:
             return ["Total", "Visitors", "Unassigned"]
-        return [f"{room} BLE devices", f"{room} BLE occupied", "Total", "Visitors"]
+        return [f"{room} BLE visitors", f"{room} BLE occupied", "Total", "Visitors"]
     if status is Status.HOUSEHOLD:
         if room is None:
             return ["Total", "Unassigned"]
-        return [f"{room} BLE occupied", f"{room} BLE devices (household)", "Total"]
+        return [f"{room} BLE household", f"{room} BLE occupied", "Total"]
     if status is Status.STATIONARY and room is not None:
-        return [f"{room} BLE devices (stationary)"]
+        return [f"{room} BLE visitors (stationary)"]
     return []
 
 
@@ -118,9 +133,11 @@ def _room_text(exp: Explanation, ctx: Context, room: str | None) -> str:
             return f"Nearest proxy with a room: {proxy}."
         case RoomReason.TOO_WEAK:
             return (
-                "No room: the proxies with a room hear it below "
-                f"{ctx.config.min_rssi:g} dBm (best: {proxy})."
+                "No room: the proxies with a room hear it below their minimum "
+                f"(best: {proxy}, minimum {ctx.min_rssi(exp.scanner):g} dBm)."
             )
+        case RoomReason.LEARNED:
+            return f"Matches the learned signal pattern of {room}."
         case RoomReason.NO_AREA_SCANNER:
             return f"No room: only proxies without a room hear it (best: {proxy})."
     quiet = f"Not heard for over {ctx.config.disappear_after:g} s"
@@ -154,6 +171,14 @@ def why(exp: Explanation, ctx: Context) -> str:
             )
         case _:
             prefix = ""
+    if exp.identity is not None:
+        name = f"Visitor {identity_label(exp.identity)}"
+        prefix += (
+            f"Experimental: {name}, back for visit {exp.visits} (a guess from "
+            "its advert's fingerprint). "
+            if exp.visits > 1
+            else f"Experimental: {name}, first visit. "
+        )
     return prefix + _room_text(exp, ctx, room)
 
 
@@ -173,6 +198,9 @@ def describe(exp: Explanation, ctx: Context) -> dict[str, Any]:
         "detected_by": DETECTED_BY[exp.category],
         "why": why(exp, ctx),
     }
+    if exp.identity is not None:
+        row["identity"] = f"Visitor {identity_label(exp.identity)}"
+        row["visits"] = exp.visits
     if exp.seen_ago is not None:
         row["seen_ago"] = round(exp.seen_ago, 1)
         row["signals"] = [
@@ -212,6 +240,8 @@ def markdown(rows: Sequence[Mapping[str, Any]], not_listed: Mapping[str, int]) -
         for row in rows[:MAX_LISTED]:
             device = f"#{row['id']}" if row["id"] is not None else "new"
             device += f" {_TYPE_NAMES[Category(row['type'])]}"
+            if identity := row.get("identity"):
+                device += f" ({identity}, visit {row.get('visits', 1)})"
             lines.append(
                 "| "
                 + " | ".join(

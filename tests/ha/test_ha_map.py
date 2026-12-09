@@ -16,7 +16,7 @@ from pytest_homeassistant_custom_component.typing import (
     WebSocketGenerator,
 )
 
-from custom_components.anon_presence.const import DOMAIN
+from custom_components.anon_presence.const import CONF_IGNORE, CONF_SCANNERS, DOMAIN
 from custom_components.anon_presence.map_card import CARD_URL
 
 from .conftest import GALAXY, IPHONE, PHONE_1, PHONE_2, Phones, Proxies
@@ -68,6 +68,34 @@ async def test_map_lists_proxies_and_what_each_hears(
     ]
     assert result["omitted"] == 0
     assert result["min_rssi"] == -85.0
+
+
+async def test_ignored_proxy_is_left_out(
+    hass: HomeAssistant,
+    proxies: Proxies,
+    phones: Phones,
+    entry: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            **entry.options,
+            CONF_SCANNERS: {proxies.kitchen.source: {CONF_IGNORE: True}},
+        },
+    )
+    await hass.async_block_till_done()
+    phones.entry = entry
+    phones.show(PHONE_1, IPHONE, {proxies.living: -75, proxies.kitchen: -50})
+    await phones.run(20)
+
+    result = (await _map(hass_ws_client))["result"]
+    assert "kitchen-proxy" not in {proxy["name"] for proxy in result["proxies"]}
+    (phone,) = result["devices"]
+    assert phone["room"] == "Living Room"
+    assert [link["rssi"] for link in phone["links"]] == [-75]
+    assert hass.states.get("sensor.living_room_ble_devices").state == "1"
+    assert hass.states.get("sensor.kitchen_ble_devices").state == "unavailable"
 
 
 async def test_map_is_for_admins_only(
