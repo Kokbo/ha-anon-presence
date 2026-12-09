@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -18,8 +19,12 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from custom_components.anon_presence.config_flow import DEFAULT_OPTIONS
 from custom_components.anon_presence.const import (
@@ -71,14 +76,20 @@ async def test_entities_created_per_area(
         assert _attrs(hass, f"sensor.{area}_ble_devices") == dict.fromkeys(
             AREA_ATTRS, 0
         )
+        assert _state(hass, f"sensor.{area}_ble_household") == "0"
     for key in ("total", "visitors", "unassigned"):
         assert _state(hass, f"sensor.anon_presence_{key}") == "0"
     assert not [s for s in hass.states.async_entity_ids() if "attic" in s]
 
     state = hass.states.get("sensor.living_room_ble_devices")
     assert state.attributes["friendly_name"] == (
-        "Anonymous BLE Presence Living Room BLE devices"
+        "Anonymous BLE Presence Living Room BLE visitors"
     )
+    household = hass.states.get("sensor.living_room_ble_household")
+    assert household.attributes["friendly_name"] == (
+        "Anonymous BLE Presence Living Room BLE household"
+    )
+    assert household.attributes["state_class"] == "measurement"
     assert state.attributes["state_class"] == "measurement"
     assert set(AREA_ATTRS) <= state.state_info["unrecorded_attributes"]
     occupied = hass.states.get("binary_sensor.living_room_ble_occupied")
@@ -114,6 +125,10 @@ async def test_counts_follow_phones(
     await phones.run(16)
     assert _state(hass, "sensor.living_room_ble_devices") == "0"
     assert _state(hass, "sensor.kitchen_ble_devices") == "2"
+    # Occupancy holds for occupied_hold (120 s by default) after the room empties.
+    assert _state(hass, "binary_sensor.living_room_ble_occupied") == STATE_ON
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=121))
+    await hass.async_block_till_done()
     assert _state(hass, "binary_sensor.living_room_ble_occupied") == STATE_OFF
 
     for address in (PHONE_1, PHONE_2, PHONE_3):

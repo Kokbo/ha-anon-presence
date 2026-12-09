@@ -4,7 +4,9 @@
  * Draws Home Assistant, the Bluetooth proxies and every phone-like device the
  * integration tracks, with a line from each device to every proxy that hears
  * it. The line to the proxy the device counts for is drawn thick. Devices are
- * shown by number and kind, never by address.
+ * shown by number and kind, never by address. Proxies and devices of one room
+ * are drawn inside a shaded room area; rooms learned from signal patterns
+ * (without a proxy of their own) get a dashed one.
  *
  * Drag to pan; zoom with the buttons or Ctrl + scroll. Click a node to
  * highlight what it is connected to; click it again, click the background
@@ -19,6 +21,9 @@
  *   height: 500           # optional, pixels
  *   refresh: 5            # optional, seconds (at least 2)
  *   show_left: true       # optional, also draw devices that have left
+ *   group_rooms: true     # optional, draw room areas
+ *
+ * Nodes and labels keep the same size on screen at every zoom level.
  */
 
 (() => {
@@ -44,10 +49,13 @@
   };
   const PROXY_COLOR = "#00bcd4";
   const PROXY_NO_ROOM_COLOR = "#9e9e9e";
+  const ROOM_COLOR = "#7e57c2";
+  // Muted tints, one per room (cycled when there are more rooms).
+  const ROOM_TINTS = ["#7e57c2", "#43a047", "#1e88e5", "#e53935", "#fdd835", "#8e24aa", "#00897b", "#f4511e"];
 
   // Repulsion per node kind: the hub and proxies push harder, so they
   // spread out and the devices cluster around them.
-  const CHARGE = { hub: 6, proxy: 5, device: 1.4 };
+  const CHARGE = { hub: 6, proxy: 5, room: 4, device: 1.4 };
 
   // A pointer that moves less than this (pixels) clicks instead of pans.
   const CLICK_SLOP = 4;
@@ -100,8 +108,17 @@
 
   function deviceName(device) {
     const number = device.id === null ? "new" : `#${device.id}`;
-    return `${number} ${TYPE_NAMES[device.type] ?? device.type}`;
+    const name = `${number} ${TYPE_NAMES[device.type] ?? device.type}`;
+    return device.identity ? `${name} · ${device.identity}` : name;
   }
+
+  const EDITOR_LABELS = {
+    title: "Title",
+    height: "Height",
+    refresh: "Refresh every",
+    show_left: "Show devices that have left",
+    group_rooms: "Draw room areas",
+  };
 
   function deviceDetail(device) {
     const counted = device.status === "visitor" || device.status === "household";
@@ -152,7 +169,10 @@
     .label { fill: var(--primary-text-color); font-size: 12px; }
     .proxy-label { fill: var(--primary-text-color); font-size: 13px; font-weight: 500; }
     .sub { fill: var(--secondary-text-color); font-size: 11px; }
-    .rssi { fill: var(--secondary-text-color); font-size: 10px; }
+    .rssi { fill: var(--secondary-text-color); font-size: calc(10px * var(--k, 1)); }
+    .room-region { opacity: 0.13; }
+    .link { vector-effect: non-scaling-stroke; }
+    svg.far .sub, svg.far .rssi { display: none; }
     .rssi.extra { display: none; }
     .hub-link { stroke: var(--primary-color, #039be5); stroke-width: 3; opacity: 0.7; }
     .hears { stroke: var(--secondary-text-color); stroke-width: 1; }
@@ -180,6 +200,7 @@
     .legend span { display: inline-flex; align-items: center; gap: 6px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
     .square { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+    .dot.learned-room { box-sizing: border-box; border: 2px dashed ${ROOM_COLOR}; }
     .line { width: 18px; height: 0; display: inline-block; border-top: 3px solid; }
     .line.dashed { border-top: 2px dashed; }
     .line.thin { border-top: 1px solid; opacity: 0.6; }
@@ -200,6 +221,11 @@
       this._drag = undefined;
       this._drawn = undefined;
       this._hovering = false;
+      this._resize = new ResizeObserver(() => {
+        if (this._view) {
+          this._applyView();
+        }
+      });
       this._onVisible = () => {
         if (!document.hidden) {
           this._fetch();
@@ -210,6 +236,36 @@
 
     static getStubConfig() {
       return {};
+    }
+
+    /** The card editor: a form Home Assistant draws from this schema. */
+    static getConfigForm() {
+      return {
+        schema: [
+          { name: "title", selector: { text: {} } },
+          {
+            type: "grid",
+            name: "",
+            schema: [
+              {
+                name: "height",
+                selector: {
+                  number: { min: 200, max: 1500, step: 50, mode: "box", unit_of_measurement: "px" },
+                },
+              },
+              {
+                name: "refresh",
+                selector: {
+                  number: { min: 2, max: 60, step: 1, mode: "box", unit_of_measurement: "s" },
+                },
+              },
+            ],
+          },
+          { name: "show_left", selector: { boolean: {} } },
+          { name: "group_rooms", selector: { boolean: {} } },
+        ],
+        computeLabel: (schema) => EDITOR_LABELS[schema.name],
+      };
     }
 
     setConfig(config) {
@@ -226,6 +282,7 @@
         refresh,
         height,
         showLeft: config.show_left !== false,
+        groupRooms: config.group_rooms !== false,
       };
       this._build();
       this._restart();
@@ -245,11 +302,15 @@
 
     connectedCallback() {
       document.addEventListener("visibilitychange", this._onVisible);
+      if (this._svg) {
+        this._resize.observe(this._svg);
+      }
       this._restart();
     }
 
     disconnectedCallback() {
       document.removeEventListener("visibilitychange", this._onVisible);
+      this._resize.disconnect();
       this._stop();
     }
 
@@ -306,6 +367,8 @@
         "aria-label": "Map of Bluetooth proxies and the devices they hear",
       });
       map.appendChild(this._svg);
+      this._resize.disconnect();
+      this._resize.observe(this._svg);
       this._message = html("div", "message", map);
       const controls = html("div", "controls", map);
       this._button(controls, "+", "Zoom in", () => this._zoom(1 / ZOOM_STEP));
@@ -341,6 +404,10 @@
       entry("square", "var(--primary-color, #039be5)", "Home Assistant");
       entry("dot", PROXY_COLOR, "Proxy");
       entry("dot", PROXY_NO_ROOM_COLOR, "Proxy without room");
+      if (this._config.groupRooms) {
+        entry("square", `${ROOM_COLOR}55`, "Room");
+        entry("dot learned-room", "transparent", "Learned room");
+      }
       for (const [status, { label, color }] of Object.entries(STATUS)) {
         if (status !== "left" || this._config.showLeft) {
           entry("dot", color, label);
@@ -482,6 +549,15 @@
         "viewBox",
         `${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`,
       );
+      // Keep nodes and text the same size on screen: scale them by the
+      // view units per pixel.
+      const scale = this._unitsPerPixel();
+      this._svg.style.setProperty("--k", scale.toFixed(3));
+      // Zoomed far out, the second label lines and signals would overlap.
+      this._svg.classList.toggle("far", scale > 1.6);
+      for (const glyph of this._svg.querySelectorAll(".glyph")) {
+        glyph.setAttribute("transform", `scale(${scale.toFixed(3)})`);
+      }
     }
 
     _select(key) {
@@ -539,7 +615,16 @@
         return;
       }
       const links = this._drawn.links.map(({ link }) => link);
-      if (node.kind === "device") {
+      if (node.kind === "room") {
+        const inside = links.filter((link) => link.to === node.key && link.device);
+        html("div", "heading", details, `${node.room} · learned room`);
+        html(
+          "div",
+          undefined,
+          details,
+          `No proxy of its own: ${inside.length} ${inside.length === 1 ? "device matches" : "devices match"} its learned signal pattern.`,
+        );
+      } else if (node.kind === "device") {
         const { device } = node;
         html("div", "heading", details, `${deviceName(device)} · ${deviceDetail(device)}`);
         html("div", undefined, details, device.why);
@@ -597,7 +682,7 @@
       const devices = data.devices.filter(
         (device) => this._config.showLeft || device.status !== "left",
       );
-      const { nodes, links } = this._graph(data.proxies, devices);
+      const { nodes, links } = this._graph(data.proxies, devices, data.learned_rooms ?? []);
       this._place(nodes, links);
       this._draw(nodes, links);
       this._summarize(data, devices);
@@ -621,38 +706,70 @@
       this._summary.textContent = parts.join(" · ");
     }
 
-    _graph(proxies, devices) {
+    _graph(proxies, devices, learnedRooms) {
       const nodes = [{ key: "hub", kind: "hub" }];
       const links = [];
       const proxyKeys = new Map();
+      const roomProxies = new Map();
       proxies.forEach((proxy, index) => {
         const key = `p:${proxy.id}`;
         proxyKeys.set(proxy.id, key);
         nodes.push({ key, kind: "proxy", proxy, index, total: proxies.length });
         links.push({ from: "hub", to: key, kind: "hub", length: 280, strength: 0.2 });
+        if (proxy.room) {
+          const others = roomProxies.get(proxy.room) ?? [];
+          // Proxies of one room stay close together.
+          for (const other of others) {
+            links.push({ from: other, to: key, kind: "room", length: 110, strength: 0.1 });
+          }
+          roomProxies.set(proxy.room, [...others, key]);
+        }
       });
+      // A learned room without a proxy gets a node of its own, which the
+      // devices placed in it hang from.
+      const roomKeys = new Map();
+      const learned = new Set(learnedRooms);
+      for (const device of devices) {
+        const room = device.room;
+        if (room && learned.has(room) && !roomProxies.has(room) && !roomKeys.has(room)) {
+          const key = `r:${room}`;
+          roomKeys.set(room, key);
+          nodes.push({ key, kind: "room", room, index: roomKeys.size, total: proxies.length + 1 });
+          links.push({ from: "hub", to: key, kind: "hub", length: 300, strength: 0.15 });
+        }
+      }
       for (const device of devices) {
         const key = `d:${device.key}`;
         const nearest = device.links.find((link) => link.nearest);
+        const roomKey = device.room ? roomKeys.get(device.room) : undefined;
         nodes.push({
           key,
           kind: "device",
           device,
-          anchor: nearest ? proxyKeys.get(nearest.proxy) : undefined,
+          anchor: roomKey ?? (nearest ? proxyKeys.get(nearest.proxy) : undefined),
         });
+        if (roomKey) {
+          links.push({ from: key, to: roomKey, kind: "learned", device, length: 70, strength: 0.08 });
+        }
+        // Not drawn: keeps the devices of a room together with its proxies.
+        const inRoom = this._config.groupRooms && device.status !== "left" && roomProxies.get(device.room);
+        for (const proxyKey of inRoom || []) {
+          links.push({ from: key, to: proxyKey, kind: "cohesion", hidden: true, length: 75, strength: 0.04 });
+        }
         for (const link of device.links) {
           const to = proxyKeys.get(link.proxy);
           if (!to) {
             continue;
           }
+          const counts = link.nearest && !roomKey;
           links.push({
             from: key,
             to,
-            kind: link.nearest ? "nearest" : "hears",
+            kind: counts ? "nearest" : "hears",
             rssi: link.rssi,
             device,
-            length: linkLength(link.rssi) + (link.nearest ? 20 : 0),
-            strength: link.nearest ? 0.08 : 0.01,
+            length: linkLength(link.rssi) + (counts ? 20 : 0),
+            strength: counts ? 0.08 : 0.01,
           });
         }
       }
@@ -674,8 +791,9 @@
         if (positions.has(node.key)) {
           continue;
         }
-        if (node.kind === "proxy") {
-          const angle = (2 * Math.PI * node.index) / Math.max(1, node.total);
+        if (node.kind === "proxy" || node.kind === "room") {
+          const turn = node.kind === "room" ? 0.5 + 0.37 * node.index : 0;
+          const angle = (2 * Math.PI * (node.index + turn)) / Math.max(1, node.total);
           positions.set(node.key, { x: 280 * Math.cos(angle), y: 280 * Math.sin(angle) });
         } else {
           const anchor = positions.get(node.anchor) ?? { x: 0, y: 0 };
@@ -777,21 +895,41 @@
       }
       this._applyView();
 
+      const regionLayer = svg("g", {}, root);
       const linkLayer = svg("g", {}, root);
       const labelLayer = svg("g", {}, root);
       const nodeLayer = svg("g", {}, root);
       const drawn = { nodes: new Map(), links: [] };
+      if (this._config.groupRooms) {
+        this._drawRooms(nodes, regionLayer);
+      }
       for (const link of links) {
-        drawn.links.push(this._drawLink(link, linkLayer, labelLayer));
+        if (!link.hidden) {
+          drawn.links.push(this._drawLink(link, linkLayer, labelLayer));
+        }
       }
       for (const node of nodes) {
         const { x, y } = positions.get(node.key);
-        const group = svg("g", {
+        const outer = svg("g", {
           class: "node",
           "data-key": node.key,
           transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})`,
         }, nodeLayer);
-        if (node.kind === "hub") {
+        // Drawn at screen size: _applyView scales this group.
+        const group = svg("g", { class: "glyph" }, outer);
+        if (node.kind === "room") {
+          svg("circle", { class: "halo", r: 16 }, group);
+          svg("circle", {
+            r: 11,
+            fill: "none",
+            stroke: ROOM_COLOR,
+            "stroke-width": 2,
+            "stroke-dasharray": "4 3",
+          }, group);
+          this._label(group, 18, node.room, "learned room", "proxy-label");
+          svg("title", {}, group).textContent =
+            `${node.room}\nLearned room: devices are placed here by their signal pattern.`;
+        } else if (node.kind === "hub") {
           svg("rect", { class: "halo", x: -23, y: -23, width: 46, height: 46, rx: 11 }, group);
           svg("rect", { class: "hub", x: -18, y: -18, width: 36, height: 36, rx: 8 }, group);
           this._label(group, 26, "Home Assistant", undefined, "proxy-label");
@@ -809,10 +947,49 @@
         } else {
           this._drawDevice(node.device, group);
         }
-        drawn.nodes.set(node.key, { node, group });
+        drawn.nodes.set(node.key, { node, group: outer });
       }
       this._drawn = drawn;
+      this._applyView();
       this._highlight();
+    }
+
+    /**
+     * Shade each room: a soft patch around each of its proxies and the
+     * devices in it, in one tint per room. The proxy (or learned room) label
+     * names it. Devices that have left are not part of a room any more.
+     */
+    _drawRooms(nodes, layer) {
+      const members = new Map();
+      for (const node of nodes) {
+        let room;
+        if (node.kind === "proxy") {
+          room = node.proxy.room;
+        } else if (node.kind === "room") {
+          room = node.room;
+        } else if (node.kind === "device" && node.device.status !== "left") {
+          room = node.device.room;
+        }
+        if (!room) {
+          continue;
+        }
+        const list = members.get(room) ?? [];
+        list.push({ node, point: this._positions.get(node.key) });
+        members.set(room, list);
+      }
+      const names = [...members.keys()].sort();
+      for (const room of names) {
+        const list = members.get(room);
+        const color = ROOM_TINTS[names.indexOf(room) % ROOM_TINTS.length];
+        const patch = svg("g", { class: "room-region", fill: color }, layer);
+        for (const { node, point } of list) {
+          svg("circle", {
+            cx: point.x.toFixed(1),
+            cy: point.y.toFixed(1),
+            r: node.kind === "device" ? 44 : 58,
+          }, patch);
+        }
+      }
     }
 
     _drawLink(link, linkLayer, labelLayer) {
@@ -843,6 +1020,21 @@
         return { link, line, label };
       }
       const { device } = link;
+      if (link.kind === "learned") {
+        line.setAttribute("class", "link");
+        line.setAttribute("stroke", STATUS[device.status]?.color ?? PROXY_NO_ROOM_COLOR);
+        line.setAttribute("stroke-width", "2.5");
+        line.setAttribute("stroke-dasharray", "2 3");
+        label.remove();
+        return { link, line };
+      }
+      if (link.kind === "room") {
+        line.setAttribute("class", "link");
+        line.setAttribute("stroke", ROOM_COLOR);
+        line.setAttribute("stroke-opacity", "0.25");
+        label.remove();
+        return { link, line };
+      }
       line.setAttribute("class", "link");
       line.setAttribute("stroke", STATUS[device.status]?.color ?? PROXY_NO_ROOM_COLOR);
       line.setAttribute("stroke-width", "2.5");
@@ -881,8 +1073,9 @@
             `${this._proxyName(link.proxy)}: ${link.rssi} dBm${link.nearest ? " (nearest)" : ""}`,
         )
         .join("\n");
+      const visits = device.identity && device.visits > 1 ? `\nVisit ${device.visits}` : "";
       svg("title", {}, group).textContent =
-        `${name} · ${detail}\n${device.why}${signals ? `\n\n${signals}` : ""}`;
+        `${name} · ${detail}${visits}\n${device.why}${signals ? `\n\n${signals}` : ""}`;
     }
 
     _label(group, dx, text, sub, className) {

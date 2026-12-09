@@ -80,7 +80,7 @@ async def test_devices_sensor_lists_each_device_and_why(
             "room": "Living Room",
             "proxy": "living-proxy",
             "counted_in": [
-                "Living Room BLE devices",
+                "Living Room BLE visitors",
                 "Living Room BLE occupied",
                 "Total",
                 "Visitors",
@@ -103,8 +103,8 @@ async def test_devices_sensor_lists_each_device_and_why(
             "room": "Kitchen",
             "proxy": "kitchen-proxy",
             "counted_in": [
+                "Kitchen BLE household",
                 "Kitchen BLE occupied",
-                "Kitchen BLE devices (household)",
                 "Total",
             ],
             "detected_by": "Apple Nearby Info or Handoff advert",
@@ -181,7 +181,8 @@ async def test_explain_action_returns_signals_and_notifies(
     ]
     assert visitor["seen_ago"] == 0.5
     assert unassigned["why"] == (
-        "No room: the proxies with a room hear it below -85 dBm (best: living-proxy)."
+        "No room: the proxies with a room hear it below their minimum "
+        "(best: living-proxy, minimum -85 dBm)."
     )
     assert unassigned["signals"] == [
         {"proxy": "attic-proxy", "room": None, "rssi": -50},
@@ -270,7 +271,7 @@ async def test_readme_markdown_card_renders(
         [
             f"**#{first} Apple** · visitor · Living Room<br>",
             "Nearest proxy with a room: living-proxy.<br>*Counted in: Living Room "
-            "BLE devices, Living Room BLE occupied, Total, Visitors*",
+            "BLE visitors, Living Room BLE occupied, Total, Visitors*",
         ],
         [
             f"**#{second} Samsung** · visitor<br>",

@@ -3,7 +3,7 @@
 [![CI](https://github.com/Kokbo/ha-anon-presence/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Kokbo/ha-anon-presence/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FKokbo%2Fha-anon-presence%2Fmain%2Fcustom_components%2Fanon_presence%2Fmanifest.json&query=%24.version&label=version)](CHANGELOG.md)
 [![Home Assistant](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FKokbo%2Fha-anon-presence%2Fmain%2Fhacs.json&query=%24.homeassistant&label=Home%20Assistant&suffix=%2B)](https://www.home-assistant.io/)
-[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](#install)
 
 A Home Assistant integration that estimates how many phone-like Bluetooth
 devices are in each room. It uses the Bluetooth proxies Home Assistant already
@@ -25,12 +25,26 @@ Requires Home Assistant 2026.1 or newer. CI runs the tests on 2026.1 and on
 the newest release the test harness supports, and starts the official Home
 Assistant container with the integration installed.
 
-### With HACS
+[![Open your Home Assistant instance and open this repository in the Marketplace or HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Kokbo&repository=ha-anon-presence&category=integration)
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Kokbo&repository=ha-anon-presence&category=integration)
+### Home Assistant 2026.11 and newer: Marketplace
 
-1. Click the button, or in HACS open **⋮ → Custom repositories** and add
-   `https://github.com/Kokbo/ha-anon-presence` with type **Integration**.
+Home Assistant 2026.11 has HACS built in, as the **Marketplace**.
+
+1. Click the button above, or go to **Settings → Marketplace → Add from
+   link** and enter `https://github.com/Kokbo/ha-anon-presence`.
+2. Download **Anonymous BLE Presence**, then restart Home Assistant.
+
+If you installed it with HACS before upgrading, there is nothing to do: the
+Marketplace takes it over and keeps it updated.
+
+Like everything in the Marketplace, this integration is community work: it
+is not reviewed or supported by the Home Assistant project.
+
+### Home Assistant 2026.10 and older: HACS
+
+1. Click the button above, or in HACS open **⋮ → Custom repositories** and
+   add `https://github.com/Kokbo/ha-anon-presence` with type **Integration**.
 2. Download **Anonymous BLE Presence**, then restart Home Assistant.
 
 ### Manually
@@ -42,7 +56,8 @@ Assistant container with the integration installed.
    `/config/custom_components/anon_presence/`.
 3. Restart Home Assistant.
 
-Manual installs don't get update notifications; HACS installs do.
+Manual installs don't get update notifications; Marketplace and HACS
+installs do.
 
 ### Set up
 
@@ -60,8 +75,13 @@ For every area that has at least one proxy:
 
 | Entity | What it shows |
 |---|---|
-| `sensor.<area>_ble_devices` | Visitors in the area: tracks that are not stationary and not known devices. Attributes `apple`, `samsung`, `android` (visitors per kind), `household` and `stationary`. The attributes are not recorded. |
-| `binary_sensor.<area>_ble_occupied` | Occupancy: on when the area has a visitor or a household device. |
+| `sensor.<area>_ble_devices` (*BLE visitors*) | Visitors in the area: tracks that are not stationary and not known devices. Attributes `apple`, `samsung`, `android` (visitors per kind), `household` and `stationary`. The attributes are not recorded. |
+| `sensor.<area>_ble_household` (*BLE household*) | Known devices in the area. |
+| `binary_sensor.<area>_ble_occupied` | Occupancy: on when the area has a visitor or a household device, and for *Stay occupied for* (2 minutes) after the last one leaves. |
+| `binary_sensor.<area>_combined_occupied` | Only for rooms with [presence sensors](#presence-sensors-mmwave-motion): Bluetooth and those sensors together. |
+
+Rooms without a proxy get the same sensors once you
+[teach the integration the room](#rooms-without-a-proxy).
 
 Global:
 
@@ -72,6 +92,8 @@ Global:
 | `sensor.anon_presence_unassigned` | Present tracks that no proxy with an area heard strongly enough. |
 | `sensor.anon_presence_devices` | Diagnostic: the number of devices tracked, with a `devices` attribute that lists each one and why it counts as it does. See [Which devices count, and why](#which-devices-count-and-why). |
 | `sensor.anon_presence_<proxy>_heard` | Diagnostic, disabled by default: phone-like addresses the proxy heard in the last poll. |
+| `sensor.<known device>_ble_room` | Optional, one per [known device](#known-devices-household): the room it is in, `unassigned` or `away`. |
+| `sensor.anon_presence_returning` | Only with the [experimental recognition](#experimental-recognise-returning-devices) on: visitors that were recognised as coming back. |
 
 `<area>` is the area ID, which is the area's name in lower case with
 underscores, as it was when the area was created.
@@ -116,18 +138,20 @@ counts it adds to:
 
 | Status | Meaning | Counted in |
 |---|---|---|
-| `visitor` | Phone-like, not a known device, not stationary. | Its room's *BLE devices* and *BLE occupied*, *Visitors* and *Total*. Without a room: *Visitors*, *Total* and *Unassigned*. |
-| `household` | A known key resolves its address (see [Known devices](#known-devices-household)). | Its room's *BLE occupied* and the `household` attribute of *BLE devices*, and *Total*. Without a room: *Total* and *Unassigned*. |
+| `visitor` | Phone-like, not a known device, not stationary. | Its room's *BLE visitors* and *BLE occupied*, *Visitors* and *Total*. Without a room: *Visitors*, *Total* and *Unassigned*. |
+| `household` | A known key resolves its address (see [Known devices](#known-devices-household)). | Its room's *BLE household* and *BLE occupied*, and *Total*. Without a room: *Total* and *Unassigned*. |
 | `waiting` | A new address, heard for less than about 8 s. It may still turn out to be the next address of a device that just went quiet. | Nothing yet. |
-| `stationary` | Stayed in one room longer than `stationary_hours` with a steady signal. | Only the `stationary` attribute of its room's *BLE devices*. |
+| `stationary` | Stayed in one room longer than `stationary_hours` with a steady signal. | Only the `stationary` attribute of its room's *BLE visitors*. |
 | `left` | Not heard for 15 s. Forgotten after 60 s. | Nothing. |
 
 The reason for the room is one of:
 
 - **Nearest proxy with a room: X.** X hears it best, after offsets and
   [hysteresis](#how-it-works).
-- **No room: the proxies with a room hear it below −85 dBm.** The device is
-  far away, often next door. See *Minimum RSSI* in the options.
+- **Matches the learned signal pattern of X.** X is a
+  [learned room](#rooms-without-a-proxy).
+- **No room: the proxies with a room hear it below their minimum.** The
+  device is far away, often next door. See *Minimum RSSI* in the options.
 - **No room: only proxies without a room hear it.** Give that proxy an area.
 - **Not heard for over 5 s; keeps its last room.** Usually an address
   rotation, or a device that is leaving.
@@ -252,10 +276,15 @@ are shown by number and kind (`#3 Apple`).
   hears. Click it again, click empty space or press Escape to clear.
 - While the mouse is over the map, nothing moves, so nodes stay where you
   click them.
+- **Rooms** are shaded, one tint per room, around their proxies and the
+  devices in them. A [learned room](#rooms-without-a-proxy) has a dashed
+  ring of its own, which its devices hang from.
+- Names and labels stay the same size at every zoom level; zoomed far out,
+  only the names show.
 
 The card is loaded on every dashboard automatically; there is no resource to
 add. Edit a dashboard, add a card and search for *Anonymous BLE Presence
-map*, or add it in YAML:
+map*; its settings have a visual editor. Or add it in YAML:
 
 ```yaml
 type: custom:anon-presence-map-card
@@ -263,6 +292,7 @@ title: BLE devices  # optional
 height: 500         # optional, pixels
 refresh: 5          # optional, seconds (at least 2)
 show_left: true     # optional, false hides devices that have left
+group_rooms: true   # optional, false draws no room shading
 ```
 
 For a full-screen map, put it in a view of the *Panel* type.
@@ -294,17 +324,119 @@ The option **Known devices are** decides what happens to them:
 - **Ignored completely.** They are dropped as if they were not there: no
   counts, no `total`, no occupancy.
 
+Turn on **Room sensor per known device** to get `sensor.<name>_ble_room` for
+each known device, named after its Private BLE Device entry (extra keys are
+*Known device 1*, *2*, ...). Its state is the room name, `unassigned` when
+only proxies without a room hear it, or `away`; the `area_id` attribute
+holds the area ID for automations. It only exists while known devices count
+as household.
+
 ## Options
+
+The options are grouped in a menu.
 
 | Option | Default | Meaning |
 |---|---|---|
+| **Thresholds** | | |
 | Minimum RSSI | −85 dBm | A proxy only counts a device it hears at least this strongly, after its offset. |
 | Switch margin | 4 dB | How much stronger another proxy must hear a device before the device moves there… |
 | Switch polls | 3 | …for this many polls in a row (6 s). |
 | Stationary after | 3 h | Time in one area with a steady signal before a device counts as left lying around. |
-| Per proxy: area override | – | Use another area than the proxy's device has. |
-| Per proxy: RSSI offset | 0 dB | Added to every RSSI the proxy reports. |
-| Known devices | Private BLE Device keys, counted as household | See above. |
+| Count Samsung and Android | on | Off counts Apple devices only. Samsung and Fast Pair adverts also come from earbuds, watches and TVs, so this cuts false counts in Apple households. |
+| **Occupancy** | | |
+| Stay occupied for | 2 min | *BLE occupied* stays on this long after the last device leaves, so a short gap (a phone that sleeps, an address change) does not switch lights off. 0 turns it off at once. |
+| Recent presence | 10 min | For *combined occupied*: a phone only counts if a presence sensor of the room was on within this time. |
+| Presence bias | 3 dB | While a room's presence sensor is on, its proxies count this much stronger. |
+| **Presence sensors per room** | – | See [Presence sensors](#presence-sensors-mmwave-motion). |
+| **Proxies** | | |
+| Area override | – | Use another area than the proxy's device has. |
+| RSSI offset | 0 dB | Added to every RSSI the proxy reports. [Calibration](#calibration) suggests it. |
+| Own minimum RSSI | – | Overrides *Minimum RSSI* for this proxy, for example for a proxy against a wall with the neighbours behind it. |
+| Ignore this proxy | off | Leave the proxy out completely: it counts nothing, gets no sensors and is not on the map. |
+| **Known devices** | Private BLE Device keys, counted as household | See [Known devices](#known-devices-household). |
+| **Experimental** | off | See [Experimental](#experimental-recognise-returning-devices). |
+
+## Presence sensors (mmWave, motion)
+
+Bluetooth says *a phone is here*, not *someone is here*: a phone on a desk
+looks the same as a phone in a pocket. A presence sensor (mmWave radar,
+PIR motion, an occupancy sensor) says *someone is here* but not who. They
+work well together.
+
+In the options, open **Presence sensors per room** and pick a room. The
+presence, motion and occupancy sensors already in that room are filled in;
+change the list and save. Each room with presence sensors gets:
+
+- `binary_sensor.<area>_combined_occupied`: on while a presence sensor is
+  on, and also while a phone is in the room and a presence sensor was on
+  within *Recent presence* (10 minutes). That covers someone sitting still
+  in front of a radar that loses them, without a phone left behind keeping
+  the room occupied all night.
+- A nudge for devices between two rooms: while a room's presence sensor is
+  on, its proxies count *Presence bias* (3 dB) stronger, so a phone near
+  the wall settles in the room where someone moves.
+
+### With other integrations
+
+The counts and occupancy sensors are ordinary entities, so other
+integrations can use them:
+
+- **[Area Occupancy Detection](https://github.com/Hankanman/Area-Occupancy-Detection)**
+  combines many sensors into an occupancy probability per area. Add
+  `binary_sensor.<area>_ble_occupied` as one of its motion or occupancy
+  inputs, next to your radar and motion sensors.
+- **[Hold & Latch](https://github.com/sambarlick/Hold-Latch)** keeps
+  occupancy on after motion stops, or while a door is closed. *Stay occupied
+  for* already gives *BLE occupied* a hold; use Hold & Latch when you want a
+  door latch as well.
+- **A template** when you want your own rule, for example a room that counts
+  as occupied when the radar sees someone or at least two phones are there:
+
+  ```yaml
+  template:
+    - binary_sensor:
+        - name: Living room busy
+          device_class: occupancy
+          state: >-
+            {{ is_state('binary_sensor.living_room_radar', 'on')
+               or states('sensor.living_room_ble_devices') | int(0)
+                  + states('sensor.living_room_ble_household') | int(0) >= 2 }}
+          delay_off: "00:02:00"
+  ```
+
+## Rooms without a proxy
+
+A room without a proxy of its own can still get counts, from the pattern of
+signal levels the other proxies hear there. Teach it once:
+
+1. Stand in the room with your phone, unlocked and awake. Keep other phones
+   out of the room.
+2. Run the **learn room** action and walk around the room slowly while it
+   records:
+
+   ```yaml
+   action: anon_presence.learn_room
+   data:
+     area: hallway
+     duration: 60
+     # known_device: Phone   # optional: record this known device
+   ```
+
+   It follows the strongest moving device, or the known device you name
+   (its Private BLE Device name, or *Known device N*).
+3. Repeat it a few times, at different times of day; each run adds to the
+   pattern (the last 40 runs per room are kept).
+
+A device whose pattern clearly matches a learned room (within 8 dB on
+average, and 2 dB closer than any other learned room) is placed there for
+as long as it matches; otherwise the nearest proxy decides, as before. A
+learned room can also be one that has a proxy, to sharpen the line between
+two rooms.
+
+The patterns are stored in Home Assistant's `.storage` folder as signal
+levels per proxy, with no addresses. `anon_presence.forget_room` forgets one
+room, or every room when you leave out `area`. Moving a proxy changes the
+patterns, so learn the rooms again after that.
 
 ## Recommended ESPHome proxy settings
 
@@ -352,14 +484,19 @@ several dB. Use the **calibrate** action to even them out:
 
    It waits for the duration, then returns per proxy the median RSSI of the
    strongest moving device in that area (that should be your phone), both raw
-   and after the current offset.
-4. The room's own proxy should be clearly the strongest, at least the switch
-   margin above the next one. If a proxy in another room reads stronger
-   (through a thin wall, or because it is a more sensitive board), give that
-   proxy a negative offset, or give the room's proxy a positive one.
-5. Repeat for every room. A good target is about −55 to −65 dBm for the
-   room's own proxy with the phone 1–2 m away.
-6. Raise **Minimum RSSI** (for example to −80 dBm) if devices from next door
+   and after the current offset. For the area's own proxies it adds a
+   `suggested_offset` that brings them to the target (`target_rssi`, default
+   −60 dBm, about 1–2 m away). Proxies in other rooms that would then hear
+   the phone within the switch margin of the target are marked
+   `too_close`.
+4. Run it again with `apply: true` to save the suggested offsets. The
+   integration reloads with them.
+5. The room's own proxy should be clearly the strongest, at least the switch
+   margin above the next one. If a proxy is marked `too_close` (a thin wall,
+   or a more sensitive board), give it a negative offset or its own
+   minimum RSSI in the options.
+6. Repeat for every room.
+7. Raise **Minimum RSSI** (for example to −80 dBm) if devices from next door
    are counted as unassigned, or lower it if people at the far end of a large
    room are missed.
 
@@ -386,9 +523,43 @@ several dB. Use the **calibrate** action to even them out:
   count can be one too high for up to 15 s.
 - **New devices count after about 8 s.** This is what keeps address
   rotations from being counted twice.
+- **Learned rooms are only as good as their patterns.** People, doors and
+  furniture change signal levels; a pattern learned with the door open may
+  not match with the door closed. Learn a room a few times, in different
+  situations.
 - **`total` includes devices without an area**, such as a neighbour's phone
   heard faintly through a wall. Use the area sensors or `visitors` if that
   matters.
+
+## Experimental: recognise returning devices
+
+Off by default. When it is on, every visitor gets a pseudonym (*Visitor A*,
+*B*, ...) in the Devices sensor, the explain action and the map, with the
+number of its visit, and `sensor.anon_presence_returning` counts the
+visitors that were recognised as coming back.
+
+It works like ESPresense's fingerprints: a phone's advert has a layout and
+a few flag bytes that change slowly. When a visitor leaves and a device
+with the same fingerprint shows up later, and no other departed visitor
+has that fingerprint, it is taken to be the same one back. A new address
+that carries over the exact advert of one that just went quiet is also
+linked to it, even after a gap too long for the normal rotation match.
+
+**This is a guess, and often a wrong one.** Phones of the same model share a
+fingerprint, so two people can get one pseudonym, and one person can get a
+new one when their phone changes a setting. Use it for curiosity, not for
+decisions.
+
+**Think before you turn it on.** Counting devices anonymously is one thing;
+recognising that a particular (unknown) device came back is a step towards
+tracking people. Depending on where you live, that can make you responsible
+for their personal data, for example under the GDPR, especially when your
+proxies hear the street or the neighbours. Only turn it on if you are
+allowed to, and tell the people it concerns.
+
+Fingerprints and pseudonyms live in memory only. A departed visitor is
+forgotten after *Remember departed devices for* (24 hours), and everything
+is forgotten on a restart. Turning it off removes the sensor.
 
 ## Privacy
 
@@ -397,10 +568,18 @@ several dB. Use the **calibrate** action to even them out:
 - Device addresses and tracks are kept **in memory only**. They are never
   written to entities, attributes, the recorder, logs or storage. A restart
   forgets everything.
+- Learned rooms store signal levels per proxy, never addresses or devices.
+- Room sensors for known devices show where *your own* devices are, by the
+  name you gave them. They are recorded like any other sensor; exclude them
+  from the recorder if you don't want that history.
+- The experimental recognition, when you turn it on, keeps advert
+  fingerprints and pseudonyms in memory only; see
+  [above](#experimental-recognise-returning-devices).
 - Diagnostics replace each address with a salted hash. The salt is random
   and changes on every restart, so hashes cannot be linked across restarts.
   IRKs are redacted.
-- The calibrate action returns per-proxy readings, never addresses.
+- The calibrate and learn room actions return per-proxy readings, never
+  addresses.
 - The Devices sensor and the explain action show devices by a number that
   restarts at 1 on every start, with their kind, room and proxy names, never
   their addresses. The sensor's list is not recorded.
@@ -416,8 +595,9 @@ several dB. Use the **calibrate** action to even them out:
 - **Run the explain action** (see [Which devices count, and why](#which-devices-count-and-why))
   to see each device's status, room, signals and the reason.
 - **Download diagnostics** from the integration page. It shows each proxy's
-  area, offset and heard count, and a sample of tracks with hashed addresses,
-  per-proxy median RSSI, area and kind.
+  area, offset, own minimum, whether it is ignored and its heard count, how
+  many patterns each learned room has, and a sample of tracks with hashed
+  addresses, per-proxy median RSSI, area and kind.
 - Enable the disabled-by-default `_heard` sensors to see what each proxy
   hears.
 - Debug logging (it never contains addresses):

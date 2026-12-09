@@ -16,14 +16,21 @@ from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
 from .const import (
+    ATTR_APPLY,
     ATTR_AREA,
     ATTR_DURATION,
+    ATTR_KNOWN_DEVICE,
     ATTR_NOTIFY,
+    ATTR_TARGET_RSSI,
     DEFAULT_CALIBRATION_SECONDS,
+    DEFAULT_LEARN_SECONDS,
+    DEFAULT_TARGET_RSSI,
     DOMAIN,
     ISSUE_SCANNERS_WITHOUT_AREA,
     SERVICE_CALIBRATE,
     SERVICE_EXPLAIN,
+    SERVICE_FORGET_ROOM,
+    SERVICE_LEARN_ROOM,
 )
 from .coordinator import AnonPresenceConfigEntry, AnonPresenceCoordinator
 from .map_card import async_setup_map
@@ -38,10 +45,26 @@ CALIBRATE_SCHEMA = vol.Schema(
         vol.Optional(ATTR_DURATION, default=DEFAULT_CALIBRATION_SECONDS): vol.All(
             vol.Coerce(int), vol.Range(min=10, max=600)
         ),
+        vol.Optional(ATTR_APPLY, default=False): cv.boolean,
+        vol.Optional(ATTR_TARGET_RSSI, default=DEFAULT_TARGET_RSSI): vol.All(
+            vol.Coerce(float), vol.Range(min=-90, max=-30)
+        ),
     }
 )
 
 EXPLAIN_SCHEMA = vol.Schema({vol.Optional(ATTR_NOTIFY, default=True): cv.boolean})
+
+LEARN_ROOM_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_AREA): cv.string,
+        vol.Optional(ATTR_DURATION, default=DEFAULT_LEARN_SECONDS): vol.All(
+            vol.Coerce(int), vol.Range(min=10, max=300)
+        ),
+        vol.Optional(ATTR_KNOWN_DEVICE): cv.string,
+    }
+)
+
+FORGET_ROOM_SCHEMA = vol.Schema({vol.Optional(ATTR_AREA): cv.string})
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -56,6 +79,7 @@ async def async_setup_entry(
 ) -> bool:
     """Start polling and set up the platforms."""
     coordinator = AnonPresenceCoordinator(hass, entry)
+    await coordinator.async_load()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     coordinator.async_start()
@@ -96,11 +120,24 @@ def _coordinator(hass: HomeAssistant) -> AnonPresenceCoordinator:
 def _async_setup_services(hass: HomeAssistant) -> None:
     async def _async_calibrate(call: ServiceCall) -> ServiceResponse:
         return await _coordinator(hass).async_calibrate(
-            call.data[ATTR_AREA], call.data[ATTR_DURATION]
+            call.data[ATTR_AREA],
+            call.data[ATTR_DURATION],
+            apply=call.data[ATTR_APPLY],
+            target_rssi=call.data[ATTR_TARGET_RSSI],
         )
 
     async def _async_explain(call: ServiceCall) -> ServiceResponse:
         return _coordinator(hass).async_explain(call.data[ATTR_NOTIFY])
+
+    async def _async_learn_room(call: ServiceCall) -> ServiceResponse:
+        return await _coordinator(hass).async_learn_room(
+            call.data[ATTR_AREA],
+            call.data[ATTR_DURATION],
+            call.data.get(ATTR_KNOWN_DEVICE),
+        )
+
+    async def _async_forget_room(call: ServiceCall) -> ServiceResponse:
+        return await _coordinator(hass).async_forget_room(call.data.get(ATTR_AREA))
 
     hass.services.async_register(
         DOMAIN,
@@ -114,5 +151,19 @@ def _async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_EXPLAIN,
         _async_explain,
         schema=EXPLAIN_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_LEARN_ROOM,
+        _async_learn_room,
+        schema=LEARN_ROOM_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_FORGET_ROOM,
+        _async_forget_room,
+        schema=FORGET_ROOM_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )

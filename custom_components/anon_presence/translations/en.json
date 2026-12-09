@@ -16,8 +16,11 @@
         "title": "Anonymous BLE Presence options",
         "menu_options": {
           "settings": "Thresholds",
-          "scanners": "Proxy area and RSSI offset",
-          "known_devices": "Known devices (IRKs)"
+          "occupancy": "Occupancy",
+          "rooms": "Presence sensors per room",
+          "scanners": "Proxy settings",
+          "known_devices": "Known devices (IRKs)",
+          "experimental": "Experimental"
         }
       },
       "settings": {
@@ -26,13 +29,15 @@
           "min_rssi": "Minimum RSSI",
           "switch_db": "Switch margin",
           "switch_cycles": "Switch polls",
-          "stationary_hours": "Stationary after"
+          "stationary_hours": "Stationary after",
+          "count_android": "Count Samsung and Android"
         },
         "data_description": {
           "min_rssi": "A proxy only counts a device it hears at least this strongly (after its offset).",
           "switch_db": "A device moves to another proxy only when that proxy hears it this much stronger.",
           "switch_cycles": "…for this many polls in a row (one poll every 2 s).",
-          "stationary_hours": "A device that stays this long in one area with a steady signal is treated as left lying around and not counted."
+          "stationary_hours": "A device that stays this long in one area with a steady signal is treated as left lying around and not counted.",
+          "count_android": "Samsung and Google Fast Pair adverts also come from earbuds, watches and tags. Turn this off to count Apple devices only."
         }
       },
       "scanners": {
@@ -46,11 +51,15 @@
         "description": "Proxy: {scanner}\nArea of its device: {detected_area}",
         "data": {
           "area": "Area override",
-          "offset": "RSSI offset"
+          "offset": "RSSI offset",
+          "min_rssi": "Own minimum RSSI",
+          "ignore": "Ignore this proxy"
         },
         "data_description": {
           "area": "Leave empty to use the area of the proxy's device.",
-          "offset": "Added to every RSSI this proxy reports. Use the calibrate action to find a value."
+          "offset": "Added to every RSSI this proxy reports. The calibrate action can suggest and apply a value.",
+          "min_rssi": "Leave empty to use the global minimum. Raise it for a proxy that hears the street or the neighbours.",
+          "ignore": "Leave this proxy out completely."
         }
       },
       "known_devices": {
@@ -59,11 +68,48 @@
         "data": {
           "irks": "Extra identity resolving keys",
           "use_private_ble_device": "Use the keys of Private BLE Device",
-          "known_devices_mode": "Known devices are"
+          "known_devices_mode": "Known devices are",
+          "known_room_sensors": "Room sensor per known device"
         },
         "data_description": {
           "use_private_ble_device": "Read each time this integration starts; the keys are not copied.",
-          "known_devices_mode": "Counted as household: left out of the room and visitor counts, shown in the household attribute, and they still make a room occupied. Ignored completely: left out of everything."
+          "known_devices_mode": "Counted as household: left out of the room and visitor counts, shown in the household attribute, and they still make a room occupied. Ignored completely: left out of everything.",
+          "known_room_sensors": "Adds a sensor per known device with its room, unassigned or away. Its history shows where that device was, like a person tracker does."
+        }
+      },
+      "occupancy": {
+        "title": "Occupancy",
+        "data": {
+          "occupied_hold": "Stay occupied for",
+          "motion_window": "Recent presence",
+          "presence_bias": "Presence bias"
+        },
+        "data_description": {
+          "occupied_hold": "Occupancy sensors stay on this long after the last device leaves. 0 turns them off at once.",
+          "motion_window": "Combined occupancy: a phone counts only if a presence sensor of the room was on within this time.",
+          "presence_bias": "While a room's presence sensor is on, its proxies count this much stronger, so devices between two rooms settle where someone moves."
+        }
+      },
+      "rooms": {
+        "title": "Presence sensors per room",
+        "description": "Pick a room to set its presence sensors (mmWave, motion, occupancy). A room with presence sensors gets a combined occupancy sensor.\n\nRooms with presence sensors now:\n{configured}",
+        "data": {
+          "area": "Room"
+        }
+      },
+      "room": {
+        "title": "Presence sensors",
+        "description": "Room: {area}\n\nThe sensors found in this room are filled in. Clear the list to stop using presence sensors here.",
+        "data": {
+          "area_sensors": "Presence sensors"
+        }
+      },
+      "experimental": {
+        "title": "Experimental: recognise returning devices",
+        "description": "Gives visitor devices a pseudonym (Visitor A, B, ...) and guesses when one comes back, from the coarse fingerprint of its advert and from payloads carried across address changes.\n\nThis is unreliable: devices of the same model share a fingerprint, so different people can get one pseudonym and one person several. Nothing is stored: pseudonyms live in memory and are forgotten after the time below or on a restart.\n\nRecognising other people's devices goes further than counting them. It can make you responsible for their personal data (for example under the GDPR), especially when your proxies reach beyond your home. Only turn this on if you are allowed to, and tell the people it concerns.",
+        "data": {
+          "recognize_returning": "Recognise returning devices",
+          "recognition_hours": "Remember departed devices for"
         }
       }
     },
@@ -77,7 +123,7 @@
   "entity": {
     "sensor": {
       "area_devices": {
-        "name": "{area} BLE devices",
+        "name": "{area} BLE visitors",
         "state_attributes": {
           "apple": {
             "name": "Apple"
@@ -118,11 +164,28 @@
       },
       "scanner_heard": {
         "name": "{scanner} heard"
+      },
+      "area_household": {
+        "name": "{area} BLE household"
+      },
+      "known_room": {
+        "name": "{device} room",
+        "state_attributes": {
+          "area_id": {
+            "name": "Area ID"
+          }
+        }
+      },
+      "returning": {
+        "name": "Returning visitors"
       }
     },
     "binary_sensor": {
       "area_occupied": {
         "name": "{area} BLE occupied"
+      },
+      "area_combined": {
+        "name": "{area} combined occupied"
       }
     }
   },
@@ -132,6 +195,12 @@
     },
     "not_loaded": {
       "message": "Anonymous BLE Presence is not loaded."
+    },
+    "unknown_area": {
+      "message": "There is no area {area}."
+    },
+    "unknown_known_device": {
+      "message": "There is no known device named {name}."
     }
   },
   "issues": {
@@ -143,7 +212,7 @@
   "services": {
     "calibrate": {
       "name": "Calibrate",
-      "description": "Stand in an area with your phone. After the duration, returns per proxy the median RSSI of the strongest moving device heard in that area, to help set RSSI offsets.",
+      "description": "Stand in an area with your phone. After the duration, returns per proxy the median RSSI of the strongest moving device heard in that area, with a suggested offset for the area's own proxies.",
       "fields": {
         "area": {
           "name": "Area",
@@ -152,6 +221,14 @@
         "duration": {
           "name": "Duration",
           "description": "How long to collect readings."
+        },
+        "apply": {
+          "name": "Apply",
+          "description": "Save the suggested offsets of the area's own proxies. The integration reloads."
+        },
+        "target_rssi": {
+          "name": "Target RSSI",
+          "description": "The level the area's own proxies should read with the phone 1 to 2 m away."
         }
       }
     },
@@ -162,6 +239,34 @@
         "notify": {
           "name": "Notification",
           "description": "Also show the list as a notification."
+        }
+      }
+    },
+    "learn_room": {
+      "name": "Learn room",
+      "description": "Stand in a room with your phone. Records the signal levels every proxy hears, so devices with the same pattern are placed in that room, also when it has no proxy of its own.",
+      "fields": {
+        "area": {
+          "name": "Area",
+          "description": "The room you are standing in."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long to record. Walk around the room slowly."
+        },
+        "known_device": {
+          "name": "Known device",
+          "description": "Record this known device (its Private BLE Device name, or Known device N). Leave empty to use the strongest moving device."
+        }
+      }
+    },
+    "forget_room": {
+      "name": "Forget room",
+      "description": "Forget the learned signal patterns of a room, or of every room.",
+      "fields": {
+        "area": {
+          "name": "Area",
+          "description": "Leave empty to forget every room."
         }
       }
     }
